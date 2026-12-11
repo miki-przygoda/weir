@@ -23,6 +23,16 @@ protocol** below.
   stack overflow in `Url::origin()` on nested `blob:` URLs. Not reached by
   Weir's code as far as checked: Weir has no direct `url` dependency and
   never calls `Url::origin()`.
+- **`serde_json` bumped 1.0.150 -> 1.0.157** (lockfile only) for
+  [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649)
+  (deserializing `RawValue` from a map skips JSON validation),
+  [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650)
+  (parsing a `Value` from untrusted input can overflow the stack) and
+  [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659)
+  (a `bool` map key can produce a non-UTF-8 error message). Weir depends on
+  `serde_json` directly; whether its own paths reach these wasn't assessed in
+  this change.
+- **`pin-project-lite` 0.2.17 -> 0.2.19** (lockfile only): 0.2.17 was yanked.
 
 ## [4.2.0] - 2026-11-14
 
