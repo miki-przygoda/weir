@@ -309,17 +309,31 @@ fn wait_slice_returns_stop_once_the_deadline_has_passed() {
 }
 
 /// Spec §16 drain test 14 (alternation). The spec's figure is a 300-segment
-/// backlog; 30 keeps the run short and still separates the two behaviours by
-/// an order of magnitude: without alternation the second live send waits for
-/// the whole backlog (~1.5 s), with it for at most one backlog segment and one
-/// live segment.
+/// backlog; 30 keeps the run short. While the replay list and the channel both
+/// have work, the drain serves the channel at least every other segment, so a
+/// flusher's hand-off waits behind at most one backlog segment, never the whole
+/// replay.
+///
+/// Proved from the order the sink commits in, not from how long a sender
+/// waited: the six live segments are queued before the drain starts, so both
+/// sides have work from the first pick and the order is the drain's alone.
+/// Without alternation every live record would come after the 30th backlog
+/// record. Wall time is only a hang guard.
 #[test]
 fn live_segments_alternate_with_a_long_backlog() {
     let dir = tmp_dir("fnd_alternate");
-    let backlog: Vec<PathBuf> = (1..=30).map(|n| seg(&dir, n, &[b"b"])).collect();
-    let per_commit = Duration::from_millis(50);
-    let sink = Arc::new(MockSink::with_yielding_commit(per_commit, 1000));
-    let (tx, rx) = crossbeam_channel::bounded::<PathBuf>(1);
+    let backlog: Vec<PathBuf> = (1..=30)
+        .map(|n| seg(&dir, n, &[format!("b{n}").as_bytes()]))
+        .collect();
+    let sink = Arc::new(MockSink::with_yielding_commit(
+        Duration::from_millis(5),
+        1000,
+    ));
+    let (tx, rx) = crossbeam_channel::unbounded::<PathBuf>();
+    for n in 1..=6 {
+        tx.send(seg(&dir, 1000 + n, &[format!("l{n}").as_bytes()]))
+            .unwrap();
+    }
     let h = start(
         rx,
         &sink,
@@ -327,21 +341,22 @@ fn live_segments_alternate_with_a_long_backlog() {
         &noop_metrics(),
         rt_with(DrainControl::detached(), None, backlog),
     );
-    wait_for(5, "replay under way", || sink.call_count() >= 1);
-    let mut worst = Duration::ZERO;
-    for n in 1001..=1006 {
-        let live = seg(&dir, n, &[b"l"]);
-        let t = Instant::now();
-        tx.send(live).unwrap();
-        worst = worst.max(t.elapsed());
-    }
-    // A send on a bounded(1) channel waits for the drain to take the previous
-    // live segment: at most one backlog segment plus one live segment (2× the
-    // segment time), plus 100 ms of scheduling and fsync slack.
-    assert!(
-        worst <= per_commit * 2 + Duration::from_millis(100),
-        "a live sender waited {worst:?} behind the replay backlog"
-    );
+    wait_for(10, "every segment is delivered", || {
+        sink.committed_records().len() >= 36
+    });
+    let order: Vec<String> = sink
+        .committed_records()
+        .iter()
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect();
+    // Live first (the drain starts on the live side's turn), then one backlog
+    // segment per live one until the live side is empty, then the rest of
+    // the backlog in FIFO order.
+    let expected: Vec<String> = (1..=6)
+        .flat_map(|n| [format!("l{n}"), format!("b{n}")])
+        .chain((7..=30).map(|n| format!("b{n}")))
+        .collect();
+    assert_eq!(order, expected, "the drain's commit order");
     drop(tx);
     join_within(h, Duration::from_secs(10));
     std::fs::remove_dir_all(dir).ok();
