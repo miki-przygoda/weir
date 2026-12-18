@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use weir_client::WeirClient;
 use weir_core::{Durability, Payload};
-use weir_wab::SegmentReader;
+use weir_wab::{SegmentReader, SegmentState};
 
 mod admin_client;
 mod admin_cmds;
@@ -651,21 +651,14 @@ fn scan_segments(wab_dir: &Path) -> Result<(Vec<ShardStat>, u64, u64), String> {
             confirmed: 0,
             bytes: 0,
         };
-        if let Ok(files) = std::fs::read_dir(&path) {
-            for f in files.flatten() {
-                let fp = f.path();
-                let Some(fname) = fp.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let sz = f.metadata().map(|m| m.len()).unwrap_or(0);
-                // Order matters: `.wab.confirmed` and `.wab.sealed` both end in
-                // a longer suffix than the bare `.wab`, so test them first.
-                if fname.ends_with(".wab.confirmed") {
-                    st.confirmed += 1;
-                } else if fname.ends_with(".wab.sealed") {
+        for (_, state, sz) in shard_segment_files(&path) {
+            match state {
+                SegmentState::Confirmed => st.confirmed += 1,
+                SegmentState::Sealed => {
                     st.sealed += 1;
                     st.bytes += sz;
-                } else if fname.ends_with(".wab") {
+                }
+                SegmentState::Active => {
                     st.active += 1;
                     st.bytes += sz;
                 }
@@ -690,17 +683,27 @@ fn is_shard_dir_name(name: &str) -> bool {
         .is_some_and(|id| id.parse::<usize>().is_ok())
 }
 
-/// `.wab.confirmed` > `.wab.sealed` > `.wab`, longest suffix first.
-fn classify_segment_name(name: &str) -> Option<&'static str> {
-    use weir_wab::format::{EXT_ACTIVE, EXT_CONFIRMED, EXT_SEALED};
-    if name.ends_with(EXT_CONFIRMED) {
-        Some("confirmed")
-    } else if name.ends_with(EXT_SEALED) {
-        Some("sealed")
-    } else if name.ends_with(EXT_ACTIVE) {
-        Some("active")
-    } else {
-        None
+/// A shard directory's segment files (name, state, size), classified by
+/// weir-wab's `list_segment_files`. An unreadable directory reads as empty.
+fn shard_segment_files(shard_dir: &Path) -> Vec<(String, SegmentState, u64)> {
+    weir_wab::list_segment_files(shard_dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(path, state)| {
+            let name = path.file_name()?.to_str()?.to_string();
+            let bytes = std::fs::symlink_metadata(&path)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            Some((name, state, bytes))
+        })
+        .collect()
+}
+
+fn segment_state_name(state: SegmentState) -> &'static str {
+    match state {
+        SegmentState::Active => "active",
+        SegmentState::Sealed => "sealed",
+        SegmentState::Confirmed => "confirmed",
     }
 }
 
@@ -730,21 +733,11 @@ fn scan_segment_files(wab_dir: &Path) -> Result<Vec<SegFile>, String> {
         if !path.is_dir() || !is_shard_dir_name(&shard) {
             continue;
         }
-        let Ok(files) = std::fs::read_dir(&path) else {
-            continue;
-        };
-        for f in files.flatten() {
-            let Some(name) = f.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let Some(state) = classify_segment_name(&name) else {
-                continue;
-            };
-            let bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
+        for (name, state, bytes) in shard_segment_files(&path) {
             out.push(SegFile {
                 shard: shard.clone(),
                 name,
-                state,
+                state: segment_state_name(state),
                 bytes,
             });
         }
