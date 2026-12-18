@@ -5164,27 +5164,11 @@ fn clickhouse_sink_end_to_end() {
 /// indistinguishable from "the metric is absent", which cost a debugging cycle:
 /// the implementation was correct and the test was reading it wrong.
 fn parse_metric_f64(body: &str, prefix: &str) -> f64 {
-    for line in body.lines() {
-        if line.starts_with(prefix)
-            && let Some(val) = line.split_whitespace().next_back()
-            && let Ok(n) = val.parse()
-        {
-            return n;
-        }
-    }
-    f64::NAN
+    weir_testkit::metrics::prefixed_sample(body, prefix).unwrap_or(f64::NAN)
 }
 
 fn parse_metric(body: &str, prefix: &str) -> u64 {
-    for line in body.lines() {
-        if line.starts_with(prefix)
-            && let Some(val) = line.split_whitespace().next_back()
-            && let Ok(n) = val.parse()
-        {
-            return n;
-        }
-    }
-    0
+    weir_testkit::metrics::prefixed_sample(body, prefix).unwrap_or(0)
 }
 
 /// Counts rows in a test-stack table by shelling into its container, so the
@@ -6552,12 +6536,7 @@ fn admin_json(srv: &weir_testkit::WeirServer, verb: &str, args: &str) -> serde_j
 
 /// A counter or gauge sample from a scrape; 0 if absent.
 fn scrape_value(srv: &weir_testkit::WeirServer, series: &str) -> f64 {
-    srv.scrape_metrics()
-        .lines()
-        .find(|l| l.starts_with(series) && l[series.len()..].starts_with(' '))
-        .and_then(|l| l.split_whitespace().next_back())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0)
+    weir_testkit::metrics::series_sample(&srv.scrape_metrics(), series).unwrap_or(0.0)
 }
 
 #[test]

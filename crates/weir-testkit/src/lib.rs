@@ -25,6 +25,7 @@
 
 mod harness;
 mod recording_sink;
+pub mod metrics;
 pub mod tls;
 mod util;
 
