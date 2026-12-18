@@ -200,7 +200,6 @@ const NO_UID: u64 = u64::MAX;
 
 // ── Drain ────────────────────────────────────────────────────────────────
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InFlight {
     /// `wab::segment::segment_address` of the segment.
@@ -211,7 +210,6 @@ pub(crate) struct InFlight {
     pub next_retry_at_ms: Option<u64>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequeueResult {
     pub ticket: u64,
@@ -223,7 +221,6 @@ pub(crate) struct RequeueResult {
     pub at_ms: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrainExitReason {
     Stopped,
@@ -231,7 +228,6 @@ pub(crate) enum DrainExitReason {
     GaveUp,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DrainExitInfo {
     pub reason: DrainExitReason,
@@ -251,6 +247,7 @@ fn drain_code(v: &DrainStateValue) -> DrainStateCode {
     }
 }
 
+#[cfg(test)]
 fn drain_value(c: DrainStateCode) -> DrainStateValue {
     match c {
         DrainStateCode::Draining => DrainStateValue::draining,
@@ -281,15 +278,10 @@ pub(crate) struct DrainCell {
     pub(crate) replay_total: AtomicU64,
     pub(crate) replay_remaining: AtomicU64,
     pub(crate) blocked_since_ms: AtomicU64,
-    #[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain's stop path) reads it
-    pub(crate) stopping: AtomicBool,
-    #[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain's stop path) reads it
-    pub(crate) deadline_ms: AtomicU64,
     pub(crate) last_requeue: ArcSwapOption<RequeueResult>,
     pub(crate) exit: ArcSwapOption<DrainExitInfo>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain) and PR 6 (pause uid) write these
 impl DrainCell {
     pub(crate) fn new() -> Self {
         DrainCell {
@@ -309,8 +301,6 @@ impl DrainCell {
             replay_total: AtomicU64::new(0),
             replay_remaining: AtomicU64::new(0),
             blocked_since_ms: AtomicU64::new(NONE_MS),
-            stopping: AtomicBool::new(false),
-            deadline_ms: AtomicU64::new(NONE_MS),
             last_requeue: ArcSwapOption::empty(),
             exit: ArcSwapOption::empty(),
         }
@@ -322,6 +312,7 @@ impl DrainCell {
             self.state_since_ms.store(unix_ms_now(), Ordering::Relaxed);
         }
     }
+    #[cfg(test)]
     pub(crate) fn state(&self) -> Option<DrainStateValue> {
         let enc = self.state.load(Ordering::Acquire);
         if enc == 0 {
@@ -360,6 +351,7 @@ impl DrainCell {
         self.last_progress_ms
             .store(unix_ms_now(), Ordering::Relaxed);
     }
+    #[cfg(test)]
     pub(crate) fn stamp_progress(&self) {
         self.last_progress_ms
             .store(unix_ms_now(), Ordering::Relaxed);
@@ -375,11 +367,6 @@ impl DrainCell {
     /// 0 clears.
     pub(crate) fn set_blocked_since(&self, unix_ms: u64) {
         self.blocked_since_ms.store(unix_ms, Ordering::Relaxed);
-    }
-    pub(crate) fn set_stopping(&self, deadline_unix_ms: Option<u64>) {
-        self.deadline_ms
-            .store(deadline_unix_ms.unwrap_or(NONE_MS), Ordering::Relaxed);
-        self.stopping.store(true, Ordering::Release);
     }
     pub(crate) fn set_last_requeue(&self, result: RequeueResult) {
         self.last_requeue.store(Some(Arc::new(result)));
@@ -478,7 +465,6 @@ pub(crate) struct SinkCell {
     pub(crate) probe_reason: ArcSwapOption<String>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain) writes these
 impl SinkCell {
     pub(crate) fn new() -> Self {
         SinkCell {
@@ -1125,8 +1111,7 @@ mod tests {
         assert_eq!(*b.recent.load_full(), RecentCounters::default());
     }
 
-    /// Every DrainCell writer PR 2 calls reaches the evidence (or, for the
-    /// stop intent the evidence does not carry, its own cell).
+    /// Every DrainCell writer the drain calls reaches the evidence.
     #[test]
     fn the_remaining_drain_writers_reach_the_evidence() {
         // Through the crate::status re-exports PR 2 imports.
@@ -1175,17 +1160,6 @@ mod tests {
             d.evidence(None, None, None).unwrap().blocked_since_unix_ms,
             None,
             "0 clears"
-        );
-
-        assert!(!d.stopping.load(Ordering::Acquire));
-        d.set_stopping(Some(1_234));
-        assert!(d.stopping.load(Ordering::Acquire));
-        assert_eq!(d.deadline_ms.load(Ordering::Relaxed), 1_234);
-        d.set_stopping(None);
-        assert_eq!(
-            d.deadline_ms.load(Ordering::Relaxed),
-            NONE_MS,
-            "no deadline"
         );
 
         d.set_exit(DrainExitInfo {

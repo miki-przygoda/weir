@@ -30,7 +30,7 @@ interface Vector {
 }
 
 // Canonical vectors resolved relative to the repo (this file is at
-// demos/ts-wire-client/src/), or via the WEIR_VECTORS env var. No vendored copy.
+// demos/ts-wire-client/src/), or via the WEIR_CONFORMANCE_VECTORS env var. No vendored copy.
 const DEFAULT_VECTORS =
   process.env.WEIR_CONFORMANCE_VECTORS ??
   fileURLToPath(

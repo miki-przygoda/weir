@@ -1,7 +1,7 @@
 //! Probe predicates (spec §10, §12) and the exit-code table weir-ctl and
 //! weir-readiness.sh share (spec §14). Each predicate runs the SAME rules
 //! `evaluate` runs, so `/readyz` and the Conditions list cannot disagree.
-use crate::codes::{ConditionCode, Severity};
+use crate::codes::ConditionCode;
 use crate::condition::{Evaluation, Thresholds};
 use crate::evidence::{Evidence, Phase};
 use crate::rules::{Outcome, rule};
@@ -153,17 +153,7 @@ pub const EXIT_CRITICAL: i32 = 3;
 /// 3 when ready but a critical condition is active; else 0. (2, unreachable
 /// or identity mismatch, is decided by the caller before any evidence exists.)
 pub fn exit_code(readiness: &ProbeVerdict, eval: &Evaluation) -> i32 {
-    if !readiness.ok {
-        EXIT_NOT_READY
-    } else if eval
-        .conditions
-        .iter()
-        .any(|c| c.severity == Severity::Critical)
-    {
-        EXIT_CRITICAL
-    } else {
-        EXIT_READY
-    }
+    i32::from(crate::exit::StatusExit::from_verdict(readiness.ok, &eval.conditions).code())
 }
 
 #[cfg(test)]

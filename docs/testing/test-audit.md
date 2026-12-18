@@ -1,7 +1,7 @@
 # System test suite overview
 
-File: `crates/weir-server/tests/system.rs` (~6724 lines, 110 `#[test]`
-functions as of 4.1.0).
+File: `crates/weir-server/tests/system.rs` (~6836 lines, 111 `#[test]`
+functions as of December 2026, after D10).
 
 > **What this is.** A current snapshot of the system-integration suite —
 > the reference to consult when adding, removing, or renaming a system
@@ -13,17 +13,18 @@ functions as of 4.1.0).
 Every test spawns the real `weir-server` binary via the `weir_server!`
 macro from `weir-testkit`, waits for the socket, and tears everything
 down on drop. Each test gets its own temp dir, socket path, WAB dir, and
-metrics port, so the suite runs in parallel. The whole file is
-`#![cfg(unix)]` (the daemon only binds Unix sockets). Because each test
-is a real multi-threaded OS process, run with a bounded thread count:
+metrics port. The whole file is `#![cfg(unix)]` (the daemon only binds Unix
+sockets). The tests run one server at a time whatever `--test-threads`
+says: every `WeirServer` holds weir-testkit's `process_lock` for its
+lifetime.
 
 ```sh
-cargo test -p weir-server --test system -- --test-threads=4
+cargo test -p weir-server --test system
 ```
 
 ## Gating: which tests run by default
 
-Of the 110 tests, **92 run on a plain `cargo test`**. Eleven are
+Of the 111 tests, **93 run on a plain `cargo test`**. Eleven are
 `#[ignore]`d and seven more compile only with the `test-hooks` feature:
 
 | Test | Gate | Why |
@@ -100,7 +101,8 @@ their doc comments in `system.rs` rather than here. By area:
   `routing_avoids_a_shard_whose_counter_scan_failed`,
   `no_live_shard_refuses_connections_and_counts_them`,
   `startup_log_names_version_and_config_and_carries_no_ansi`,
-  `missing_config_file_warns_and_logs_source_at_startup`,
+  `missing_explicit_config_file_refuses_to_start`,
+  `missing_default_config_file_starts_and_warns_noop`,
   `a_binary_with_test_hooks_announces_them`.
 - **Bounded shutdown:** `sigterm_exits_within_the_bound_with_an_idle_connection_open`,
   `sigterm_during_recovery_exits_zero_without_ever_serving`,

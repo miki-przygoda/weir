@@ -770,28 +770,12 @@ fn num_cpus_avail() -> usize {
 }
 
 fn parse_load_metric(body: &str, prefix: &str) -> u64 {
-    for line in body.lines() {
-        if line.starts_with(prefix)
-            && let Some(val) = line.split_whitespace().next_back()
-            && let Ok(n) = val.parse()
-        {
-            return n;
-        }
-    }
-    0
+    weir_testkit::metrics::prefixed_sample(body, prefix).unwrap_or(0)
 }
 
 #[cfg(feature = "bench-trace")]
 fn parse_load_metric_f64(body: &str, prefix: &str) -> f64 {
-    for line in body.lines() {
-        if line.starts_with(prefix)
-            && let Some(val) = line.split_whitespace().next_back()
-            && let Ok(n) = val.parse::<f64>()
-        {
-            return n;
-        }
-    }
-    0.0
+    weir_testkit::metrics::prefixed_sample(body, prefix).unwrap_or(0.0)
 }
 
 /// Per-stage latency breakdown — gated behind `bench-trace` feature.

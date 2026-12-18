@@ -105,12 +105,6 @@ impl Publisher {
         }
     }
 
-    pub(crate) fn stopping(&self, deadline_unix_ms: Option<u64>) {
-        if let Some(b) = &self.board {
-            b.drain.set_stopping(deadline_unix_ms);
-        }
-    }
-
     /// Publishes the result BEFORE the observed ticket, so an admin client that
     /// polls for its ticket always finds the matching result.
     pub(crate) fn requeue(&self, r: &RequeueResult) {
@@ -226,7 +220,6 @@ mod tests {
         p.channel_depth(7);
         p.replay(3, 1);
         p.blocked_since(0);
-        p.stopping(Some(1));
         p.sink_health(&SinkHealth::Down("x".into()));
         p.sink_success();
         p.sink_failure(SinkFailureKind::Transient, "x");

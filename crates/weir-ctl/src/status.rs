@@ -20,9 +20,9 @@ use crate::offline::DiskFacts;
 
 /// `weir_condition_active{code,severity}` at 1, plus `weir_ready`. `None`
 /// when the exposition has no condition series (a 4.0.x daemon) or no
-/// `weir_ready`. The series are read by weir-status's
-/// `active_conditions_from_metrics`, so weir-ctl has no second parser to
-/// drift, and newer codes read as `unknown` (spec §17).
+/// `weir_ready`. The condition series are read by weir-status's
+/// `active_conditions_from_metrics`, so newer codes read as `unknown`
+/// (spec §17); `weir_ready` is read by weir-ctl's own `get_metric`.
 pub(crate) fn conditions_from_metrics(body: &str) -> Option<(bool, Vec<Value>)> {
     let active = weir_status::active_conditions_from_metrics(body)?;
     let ready = crate::get_metric(body, "weir_ready")? >= 1.0;

@@ -794,7 +794,7 @@ fn publish_ledger_counts(counts: &ledger::LedgerCounts, metrics: &Metrics) {
 /// The drain runs on a single-threaded runtime; an un-timed `health()` that
 /// hangs would wedge the entire drain — the idle loop would never return to
 /// `recv` (missing shutdown), and the blocked-state poll would never reach its
-/// `channel_closed` check. Mirrors the `commit()` timeout backstop so a
+/// next `wait_slice`. Mirrors the `commit()` timeout backstop so a
 /// misbehaving sink degrades the health gauge instead of stalling delivery.
 fn probe_health<S: Sink>(
     rt: &tokio::runtime::Runtime,
@@ -958,7 +958,7 @@ fn probe_and_resume_stranded_with<S: Sink>(
     // Deliverable, not perfect. `Degraded` means "reachable but not fully
     // healthy" — the HTTP probe returns it for any 4xx outside 401/403/405/501,
     // which includes 404, what a method-routed framework answers for HEAD on a
-    // POST-only ingest path (`sink/http.rs:645`). Commits over such a sink
+    // POST-only ingest path (`HttpSink::probe_health` in `sink/http.rs`). Commits over such a sink
     // succeed; only the probe 4xxes. Requiring `Healthy` here made Degraded a
     // STICKIER failure than Down — a sink that went down and came back healthy
     // un-stranded its backlog, while one that came back degraded never did, for
@@ -1187,7 +1187,7 @@ impl RequeueService {
 /// restart re-delivers from record 0 and fixes neither. So the counter is
 /// bumped after every sink commit and every [`READ_HEARTBEAT_EVERY`] records
 /// read, and every long operation runs under a [`BusyGuard`] naming what it
-/// is ([`BusyKind`]) and since when. The poll task in `main.rs` reads both
+/// is ([`BusyKind`]) and since when. The status poll task (`status/poll.rs`) reads both
 /// ([`DrainHeartbeat::busy`]) to tell a slow sink call or slow local I/O from
 /// a genuinely wedged thread.
 ///
@@ -1358,7 +1358,7 @@ impl Drop for BusyGuard<'_> {
 /// True when the heartbeat has not moved between two observations.
 ///
 /// A single unchanged pair is not on its own proof of a wedge — see
-/// `main.rs`'s poll task, which requires this to hold for several
+/// the status poll task (`status/poll.rs`), which requires this to hold for several
 /// consecutive polls (and past the drain's own `health_poll_interval`, since
 /// an idle-but-healthy drain only bumps the heartbeat that often) before it
 /// warns. Nor is a long freeze on its own proof of a WEDGE specifically: a
@@ -1374,7 +1374,7 @@ pub(crate) fn drain_appears_stalled(previous: u64, current: u64) -> bool {
 /// corrupt WAB segments preserved by crash recovery (see `wab::recovery`)
 /// because acked records may sit after the corruption.
 ///
-/// Same shape as `dead_letter`'s directory-sizing scan and `main.rs`'s
+/// Same shape as `dead_letter`'s directory-sizing scan and `status/poll.rs`'s
 /// `compute_wab_bytes_on_disk`: walk the directory, sum regular-file sizes,
 /// and read a missing directory as `0` rather than an error. An absent
 /// quarantine dir is the normal, healthy case — nothing has ever been
@@ -1435,9 +1435,6 @@ fn wait_slice(
     channel_gone: &mut bool,
 ) -> Wait {
     ctx.hb.bump();
-    if ctx.control.stop_requested() {
-        ctx.publish.stopping(ctx.control.deadline_unix_ms());
-    }
     if ctx.control.absorbing() {
         while let Ok(p) = rx.try_recv() {
             pending.push_back(p);
@@ -1701,9 +1698,6 @@ fn drain_thread_with<S: Sink>(
             // ── Draining ─────────────────────────────────────────────────────
             DrainState::Draining => {
                 enter_arm(publish, &metrics, DrainStateValue::draining, 0);
-                if control.stop_requested() {
-                    publish.stopping(control.deadline_unix_ms());
-                }
                 if let Some(reason) =
                     stop_exit(control, pending.is_empty() && backlog.is_empty(), &drain_rx)
                 {
@@ -10678,7 +10672,7 @@ mod tests {
     /// it — yet with the heartbeat moving only at the loop head, a 10-batch
     /// segment froze it for 20 s, past the 16 s threshold at a 1 s
     /// `health_poll_interval`, and the operator was told to restart. Observed
-    /// here as `main.rs`'s poll task observes it, at 50 ms instead of 5 s:
+    /// here as the status poll task observes it, at 50 ms instead of 5 s:
     /// against the production thresholds nothing is ever reported, and against
     /// thresholds scaled below one commit the freeze is reported as what it is,
     /// a slow sink call.

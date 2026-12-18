@@ -22,7 +22,7 @@ use weir_sink_sdk::RecordId;
 use crate::{
     metrics::{
         Metrics, NackInternalCause, NackInternalLabel, NackLabel, NackReason as MetricNack,
-        TierLabel, TierValue,
+        TierValue,
     },
     models::{AckOutcome, WorkUnit},
     queue::QueueSender,
@@ -106,6 +106,33 @@ pub struct ConnectionConfig {
     /// other daemon now recovers and deletes. One `Relaxed` load per push; it
     /// never goes back to `false`.
     pub wab_ownership_lost: Arc<AtomicBool>,
+}
+
+impl ConnectionConfig {
+    /// The per-connection config both accept loops (Unix and TCP) build once,
+    /// with the payload and batch caps clamped to their hard caps and
+    /// `shard_id` 0, which the loop overrides per connection.
+    pub(crate) fn template(
+        max_payload_bytes: usize,
+        max_batch_records: usize,
+        read_timeout_secs: u64,
+        wab_max_bytes: u64,
+        wab_bytes_now: &Arc<AtomicU64>,
+        wab_cap_rejecting: &Arc<AtomicBool>,
+        wab_ownership_lost: &Arc<AtomicBool>,
+    ) -> Self {
+        ConnectionConfig {
+            max_payload_bytes: max_payload_bytes.min(weir_core::MAX_PAYLOAD_HARD_CAP),
+            max_batch_records: max_batch_records.min(weir_core::MAX_BATCH_RECORDS_HARD_CAP),
+            read_timeout: Duration::from_secs(read_timeout_secs),
+            ack_timeout: ACK_TIMEOUT,
+            shard_id: 0,
+            wab_max_bytes,
+            wab_bytes_now: Arc::clone(wab_bytes_now),
+            wab_cap_rejecting: Arc::clone(wab_cap_rejecting),
+            wab_ownership_lost: Arc::clone(wab_ownership_lost),
+        }
+    }
 }
 
 /// Handles one client connection: parses frames in a loop, queues work units,
@@ -390,10 +417,7 @@ where
                     continue;
                 }
 
-                metrics
-                    .records_accepted
-                    .get_or_create(&TierLabel { tier: tv.clone() })
-                    .inc();
+                metrics.records_accepted_for(&tv).inc();
                 handle_push(
                     stream.get_mut(),
                     queue_tx.clone(),
@@ -508,8 +532,7 @@ where
                 // mixing per-batch accepted with per-record ack makes the
                 // documented `accepted - ack` in-flight gap go negative.
                 metrics
-                    .records_accepted
-                    .get_or_create(&TierLabel { tier: tv.clone() })
+                    .records_accepted_for(&tv)
                     .inc_by(records.len() as u64);
 
                 handle_push_batch(
@@ -647,10 +670,7 @@ where
 
     match tokio::time::timeout(ack_timeout, ack_rx).await {
         Ok(Ok(outcome)) if outcome.durable => {
-            metrics
-                .records_ack
-                .get_or_create(&TierLabel { tier: tv.clone() })
-                .inc();
+            metrics.records_ack_for(&tv).inc();
             let Some(payload) = tracked_payload else {
                 return send_ack(stream, write_timeout).await;
             };
@@ -871,10 +891,7 @@ where
 
     let nacked = n as u64 - acked;
     if acked > 0 {
-        metrics
-            .records_ack
-            .get_or_create(&TierLabel { tier: tv.clone() })
-            .inc_by(acked);
+        metrics.records_ack_for(&tv).inc_by(acked);
     }
     if nacked > 0 {
         metrics
@@ -1892,7 +1909,7 @@ mod tests {
         assert_eq!(
             metrics
                 .records_accepted
-                .get_or_create(&TierLabel {
+                .get_or_create(&crate::metrics::TierLabel {
                     tier: TierValue::durable
                 })
                 .get(),

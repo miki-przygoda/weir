@@ -21,6 +21,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+use weir_testkit::free_port;
 
 const BIN: &str = env!("CARGO_BIN_EXE_weir-server");
 const DEFAULT_PATH: &str = "/etc/weir/weir.toml";
@@ -100,14 +101,6 @@ impl Layout {
         out.sort();
         out
     }
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 /// A base command for the daemon: no inherited `WEIR_*` env, logs piped.

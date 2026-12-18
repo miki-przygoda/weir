@@ -18,7 +18,7 @@ done, 4 requested but not yet in effect, 1 error, 2 as for `reload`),
 `health`, `push`, `metrics`, `segments` (per-shard WAB inspect, `--files` for
 every segment file), `dl` (dead-letter `list` / `drop` / `requeue`),
 `quarantine` (`list` / `inspect` / `requeue`) for segments that crash recovery
-set aside after a corrupt read, and `attest` (`seal` / `verify` / `head`) over
+set aside after a corrupt read, or that the drain could not safely confirm, and `attest` (`seal` / `verify` / `head`) over
 a sealed segment's `weir-attest` hash chain.
 
 The admin socket defaults to `WEIR_ADMIN_SOCKET_PATH`, then to

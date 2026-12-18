@@ -12,7 +12,8 @@
 //!
 //! The client uses `server_name = "weir-server"` to match the fixture server
 //! cert's SAN (rcgen sets every Subject CN to a generic value, so we assert on
-//! SAN-driven name verification, never on CN). See the Task 6 fixture notes.
+//! SAN-driven name verification, never on CN). The fixtures are
+//! `weir_testkit::tls`.
 
 #![cfg(feature = "tls")]
 
@@ -285,12 +286,7 @@ fn tls_handshake_timeout_drops_stalled_tcp_client() {
 
 /// A counter sample from a scrape, 0 if absent.
 fn metric(srv: &weir_testkit::WeirServer, series: &str) -> u64 {
-    srv.scrape_metrics()
-        .lines()
-        .find(|l| l.starts_with(series) && l[series.len()..].starts_with(' '))
-        .and_then(|l| l.split_whitespace().next_back())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+    weir_testkit::metrics::series_sample(&srv.scrape_metrics(), series).unwrap_or(0)
 }
 
 /// Whether a client with `cfg` completes the handshake and gets an Ack.

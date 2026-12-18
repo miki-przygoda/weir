@@ -24,15 +24,7 @@ use weir_core::Durability;
 use weir_testkit::weir_server;
 
 fn parse_metric_f64(body: &str, prefix: &str) -> f64 {
-    for line in body.lines() {
-        if line.starts_with(prefix)
-            && let Some(val) = line.split_whitespace().next_back()
-            && let Ok(n) = val.parse()
-        {
-            return n;
-        }
-    }
-    f64::NAN
+    weir_testkit::metrics::prefixed_sample(body, prefix).unwrap_or(f64::NAN)
 }
 
 /// Reads an env var as a `u64`, falling back to `default`. Lets a long

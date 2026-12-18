@@ -191,12 +191,18 @@ cargo test -p weir-server --test load_batch --release -- --nocapture
 cargo test -p weir-server --test research --release -- --ignored --nocapture \
   --test-threads=1 <test_name>
 
-# SQL sink end-to-end tests against real MySQL + Postgres (brings up and tears
-# down a docker-compose stack; needs ports 33306 / 55432 free).
+# Sink end-to-end tests against real MySQL, Postgres, ClickHouse and MinIO (S3)
+# (brings up and tears down a docker-compose stack; needs ports 33306, 55432,
+# 18123 and 19000 free).
 bash deploy/run-sink-integration-tests.sh
 
 # Observability end-to-end: weir + Prometheus + Grafana stack smoke test.
 deploy/monitoring/smoke-test.sh --teardown
+
+# The daemon on its own, end to end: builds weir-server, pushes across both
+# durability tiers, checks /healthz and /metrics, shuts down and checks the
+# WAB on disk. No Docker. RELEASE=1 for a release build.
+bash deploy/smoke-test.sh
 
 # Fuzzing the trust-boundary parsers (needs nightly Rust + cargo-fuzz).
 # Targets live in fuzz/fuzz_targets/ — see docs/testing/fuzzing.md. `fuzz/` is
@@ -207,7 +213,7 @@ deploy/monitoring/smoke-test.sh --teardown
 # actually fuzzing needs a time budget you choose, so that stays manual:
 cargo +nightly fuzz run envelope_parse
 
-# The chaos orchestrator's own unit suite — 466 tests, stdlib only, ~4 s, no
+# The chaos orchestrator's own unit suite — stdlib only, ~4 s, no
 # root and no device-mapper. This is the ORACLE: I1/I2/I3, quiescence, the
 # canary and the report's verdicts are all Python, so a change to any of them
 # should run this before it runs a real episode. It IS in the `harnesses` CI

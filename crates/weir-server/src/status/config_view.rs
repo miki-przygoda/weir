@@ -387,12 +387,12 @@ impl ConfigView {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // PR 5 / PR 6 read these
+    #[cfg(test)]
     pub(crate) fn disclosure(&self, key: &str) -> Option<Disclosure> {
         self.entries.get(key).map(|(d, _)| *d)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // PR 5 / PR 6 read these
+    #[cfg(test)]
     pub(crate) fn sink_type(&self) -> &'static str {
         self.sink_type
     }

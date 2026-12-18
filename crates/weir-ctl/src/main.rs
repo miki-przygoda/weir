@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use weir_client::WeirClient;
 use weir_core::{Durability, Payload};
-use weir_wab::SegmentReader;
+use weir_wab::{SegmentReader, SegmentState};
 
 mod admin_client;
 mod admin_cmds;
@@ -347,7 +347,7 @@ enum QuarantineCommand {
     /// --durability buffered is refused: its ack means only "entered the
     /// in-memory queue", not durably written, and this command deletes what is
     /// often the only surviving copy of the record once every push is
-    /// accepted. Use sync or batched (the default).
+    /// accepted. Use durable (the default).
     Requeue {
         /// Path to the daemon's WAB directory.
         #[arg(long, env = "WEIR_WAB_DIR")]
@@ -651,21 +651,14 @@ fn scan_segments(wab_dir: &Path) -> Result<(Vec<ShardStat>, u64, u64), String> {
             confirmed: 0,
             bytes: 0,
         };
-        if let Ok(files) = std::fs::read_dir(&path) {
-            for f in files.flatten() {
-                let fp = f.path();
-                let Some(fname) = fp.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let sz = f.metadata().map(|m| m.len()).unwrap_or(0);
-                // Order matters: `.wab.confirmed` and `.wab.sealed` both end in
-                // a longer suffix than the bare `.wab`, so test them first.
-                if fname.ends_with(".wab.confirmed") {
-                    st.confirmed += 1;
-                } else if fname.ends_with(".wab.sealed") {
+        for (_, state, sz) in shard_segment_files(&path) {
+            match state {
+                SegmentState::Confirmed => st.confirmed += 1,
+                SegmentState::Sealed => {
                     st.sealed += 1;
                     st.bytes += sz;
-                } else if fname.ends_with(".wab") {
+                }
+                SegmentState::Active => {
                     st.active += 1;
                     st.bytes += sz;
                 }
@@ -690,17 +683,27 @@ fn is_shard_dir_name(name: &str) -> bool {
         .is_some_and(|id| id.parse::<usize>().is_ok())
 }
 
-/// `.wab.confirmed` > `.wab.sealed` > `.wab`, longest suffix first.
-fn classify_segment_name(name: &str) -> Option<&'static str> {
-    use weir_wab::format::{EXT_ACTIVE, EXT_CONFIRMED, EXT_SEALED};
-    if name.ends_with(EXT_CONFIRMED) {
-        Some("confirmed")
-    } else if name.ends_with(EXT_SEALED) {
-        Some("sealed")
-    } else if name.ends_with(EXT_ACTIVE) {
-        Some("active")
-    } else {
-        None
+/// A shard directory's segment files (name, state, size), classified by
+/// weir-wab's `list_segment_files`. An unreadable directory reads as empty.
+fn shard_segment_files(shard_dir: &Path) -> Vec<(String, SegmentState, u64)> {
+    weir_wab::list_segment_files(shard_dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(path, state)| {
+            let name = path.file_name()?.to_str()?.to_string();
+            let bytes = std::fs::symlink_metadata(&path)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            Some((name, state, bytes))
+        })
+        .collect()
+}
+
+fn segment_state_name(state: SegmentState) -> &'static str {
+    match state {
+        SegmentState::Active => "active",
+        SegmentState::Sealed => "sealed",
+        SegmentState::Confirmed => "confirmed",
     }
 }
 
@@ -730,21 +733,11 @@ fn scan_segment_files(wab_dir: &Path) -> Result<Vec<SegFile>, String> {
         if !path.is_dir() || !is_shard_dir_name(&shard) {
             continue;
         }
-        let Ok(files) = std::fs::read_dir(&path) else {
-            continue;
-        };
-        for f in files.flatten() {
-            let Some(name) = f.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let Some(state) = classify_segment_name(&name) else {
-                continue;
-            };
-            let bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
+        for (name, state, bytes) in shard_segment_files(&path) {
             out.push(SegFile {
                 shard: shard.clone(),
                 name,
-                state,
+                state: segment_state_name(state),
                 bytes,
             });
         }
@@ -1156,12 +1149,29 @@ fn cmd_dl_drop(wab_dir: &Path, yes: bool, json: bool) -> Result<(), String> {
 /// any partial result — if the header is invalid or any record fails to decode,
 /// so a corrupt segment is never partially requeued.
 fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
+    let mut out = Vec::new();
+    walk_segment_records(path, |p| out.push(p))?;
+    Ok(out)
+}
+
+/// As [`read_segment_records`], but only counts: the same checks, without
+/// keeping every payload of the segment in memory.
+fn count_segment_records(path: &Path) -> Result<u64, String> {
+    walk_segment_records(path, drop)
+}
+
+/// Reads every record of a sealed segment into `on_record`, with the checks
+/// [`read_segment_records`] documents, and returns how many there were.
+fn walk_segment_records(path: &Path, mut on_record: impl FnMut(Payload)) -> Result<u64, String> {
     let mut reader =
         SegmentReader::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let mut out = Vec::new();
+    let mut count = 0u64;
     for (i, rec) in reader.by_ref().enumerate() {
         match rec {
-            Ok(p) => out.push(p),
+            Ok(p) => {
+                on_record(p);
+                count += 1;
+            }
             Err(e) => return Err(format!("{}: record {i}: {e}", path.display())),
         }
     }
@@ -1181,7 +1191,7 @@ fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
     // A clean sentinel is NOT proof the whole segment was read. A zero length
     // prefix IS the end-of-records sentinel, so an interior zeroed prefix — disk
     // damage, a partial overwrite — makes the reader stop early and report a
-    // clean termination. The check above passes, `out` holds only the prefix,
+    // clean termination. The check above passes, `count` covers only the prefix,
     // and the caller then DELETES the file: acked records destroyed, and the
     // dry run reports `skipped_segments: 0` while it happens.
     //
@@ -1196,12 +1206,11 @@ fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
     match weir_wab::verify_sealed_segment(path) {
         Ok(v) => {
             let sealed = v.footer.record_count;
-            if sealed != out.len() as u64 {
+            if sealed != count {
                 return Err(format!(
-                    "{}: footer records {sealed} record(s) but only {} were readable before an \
-                     end-of-records sentinel — damaged segment, left in place for inspection",
+                    "{}: footer records {sealed} record(s) but only {count} were readable before \
+                     an end-of-records sentinel — damaged segment, left in place for inspection",
                     path.display(),
-                    out.len()
                 ));
             }
         }
@@ -1213,7 +1222,7 @@ fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
         }
     }
 
-    Ok(out)
+    Ok(count)
 }
 
 /// What a `dl requeue` dry run would do: how many records are recoverable and
@@ -1230,8 +1239,8 @@ fn dry_run_summary(segs: &[(PathBuf, u64)]) -> DryRunSummary {
     let mut total_records = 0u64;
     let mut unreadable = Vec::new();
     for (p, _sz) in segs {
-        match read_segment_records(p) {
-            Ok(recs) => total_records += recs.len() as u64,
+        match count_segment_records(p) {
+            Ok(n) => total_records += n,
             Err(e) => unreadable.push(e),
         }
     }
@@ -1911,14 +1920,6 @@ fn quarantine_requeue_plan(q_dir: &Path) -> Result<QuarantineRequeuePlan, String
     Ok(plan)
 }
 
-/// The sentence this dry run exists to make explicit: requeueing WILL re-send
-/// records that already reached the sink, and a dedup-capable sink will NOT
-/// filter them. Shared verbatim between the human and `--json` (`note`)
-/// output so the two can't drift into saying different things about the same
-/// run — the exact drift class Task 4's own brief warns against (the plan's
-/// first commit-message draft claimed the dedup token *would* save you; it
-/// does not, because the token covers a batch's boundaries as well as its
-/// contents, and a requeue re-batches).
 /// What `dl requeue` tells an operator about duplicates, in one place so the
 /// human and any future machine-readable output cannot drift apart — the same
 /// reason [`QUARANTINE_REQUEUE_DUPLICATE_WARNING`] exists.
@@ -1934,6 +1935,12 @@ const DL_REQUEUE_DUPLICATE_WARNING: &str = "Re-delivery is at-least-once: a reco
      per-record idempotency key covers a record's WAB coordinate as well as its bytes, and a \
      requeue re-pushes into a new segment, so the sink sees genuinely distinct records.";
 
+/// The sentence the quarantine requeue dry run exists to make explicit:
+/// requeueing WILL re-send records that already reached the sink, and a
+/// dedup-capable sink will NOT filter them. Shared verbatim between the human
+/// and `--json` (`note`) output so the two can't drift into saying different
+/// things about the same run. The dedup token does not save you: it covers a
+/// batch's boundaries as well as its contents, and a requeue re-batches.
 const QUARANTINE_REQUEUE_DUPLICATE_WARNING: &str = "requeueing WILL re-send records that already reached the sink: recovery delivered the \
      valid prefix when it sealed it, and that prefix lives in the same file as the preserved \
      tail. A dedup-capable sink will NOT filter these duplicates — the dedup token is derived \
@@ -2063,7 +2070,7 @@ fn quarantine_requeue_write(
              the in-memory queue\", not durably written, and this command deletes the \
              quarantined segment — often the only surviving copy of the record — once every \
              push is accepted. A crash between that ack and the next fsync would lose the \
-             record for good. Use sync or batched (the default)."
+             record for good. Use durable (the default)."
                 .to_string(),
         );
     }

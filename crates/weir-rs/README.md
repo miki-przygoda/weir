@@ -4,8 +4,9 @@ A durable write buffer for Rust: your app gets an ack once a record is safe on
 local disk, and weir commits records to your database in batches (N writes
 become one commit), replaying anything unconfirmed after a crash.
 
-This crate is a **facade**: it re-exports the published `weir-*` library crates
-under short module names so you can depend on one crate and one version line. It
+This crate is a **facade**: it re-exports four of the published `weir-*` library
+crates (`weir-core`, `weir-client`, `weir-sink-sdk`, `weir-wab`) under short
+module names so you can depend on one crate and one version line. It
 contains no logic of its own — each module *is* the corresponding crate.
 
 > Published as `weir-rs` (the bare `weir` name is already taken on crates.io by

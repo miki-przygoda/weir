@@ -82,6 +82,21 @@ fn admin_top_level_keys_are_the_spec_9_1_set() {
 }
 
 #[test]
+fn drain_channel_capacity_comes_from_the_evidence() {
+    let mut e = full_evidence(NOW);
+    e.channel.as_mut().unwrap().capacity = 64;
+    let eval = evaluate(&e, &Thresholds::DEFAULT, &FixedLatches(NOW - 60_000));
+    let d = AdminStatusDoc::build(
+        e.identity.as_ref().unwrap(),
+        &e,
+        &eval,
+        &Thresholds::DEFAULT,
+        &[],
+    );
+    assert_eq!(d.drain.unwrap().channel_capacity, 64);
+}
+
+#[test]
 fn the_golden_populates_every_admin_only_field_pr5_plants_sentinels_into() {
     let v = serde_json::to_value(doc()).unwrap();
     for pointer in [

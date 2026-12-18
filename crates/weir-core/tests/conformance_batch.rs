@@ -14,41 +14,17 @@
 //! well-formed frame, valid CRCs and correct length, that reports failures as
 //! successes.
 
+mod common;
+
+use common::{durability_name, from_hex, to_hex};
 use serde_json::Value;
 use weir_core::{
-    ACK_BATCH_HEADER_LEN, ACK_BATCH_VERSION, BATCH_HEADER_LEN, BATCH_VERSION, BatchError,
-    Durability, Envelope, MAX_ACK_BATCH_PAYLOAD_LEN, MAX_BATCH_RECORDS_HARD_CAP,
-    MAX_PAYLOAD_HARD_CAP, MessageType, WIRE_VERSION, decode_ack_batch, decode_batch_body,
-    encode_ack_batch, encode_batch_body,
+    ACK_BATCH_HEADER_LEN, ACK_BATCH_VERSION, BATCH_HEADER_LEN, BATCH_VERSION, BatchError, Envelope,
+    MAX_ACK_BATCH_PAYLOAD_LEN, MAX_BATCH_RECORDS_HARD_CAP, MAX_PAYLOAD_HARD_CAP, MessageType,
+    WIRE_VERSION, decode_ack_batch, decode_batch_body, encode_ack_batch, encode_batch_body,
 };
 
 const VECTORS_JSON: &str = include_str!("../../../docs/conformance/wire_v1_batch_vectors.json");
-
-fn from_hex(s: &str) -> Vec<u8> {
-    assert!(
-        s.len().is_multiple_of(2),
-        "hex string must have even length: {s:?}"
-    );
-    fn nibble(c: u8) -> u8 {
-        match c {
-            b'0'..=b'9' => c - b'0',
-            b'a'..=b'f' => c - b'a' + 10,
-            _ => panic!("invalid hex digit: {:?}", c as char),
-        }
-    }
-    s.as_bytes()
-        .chunks(2)
-        .map(|pair| (nibble(pair[0]) << 4) | nibble(pair[1]))
-        .collect()
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
 
 /// Maps a `BatchError` to the stable tag the vectors name — the contract
 /// surface a non-Rust implementer maps a rejection onto.
@@ -75,13 +51,6 @@ fn message_type_name(mt: MessageType) -> &'static str {
         MessageType::PushBatch => "PushBatch",
         MessageType::AckBatch => "AckBatch",
         other => panic!("conformance: batch vectors carry only 0x08/0x09, got {other:?}"),
-    }
-}
-
-fn durability_name(d: Durability) -> &'static str {
-    match d {
-        Durability::Durable => "Durable",
-        Durability::Buffered => "Buffered",
     }
 }
 

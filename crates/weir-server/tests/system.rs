@@ -1,19 +1,18 @@
 //! System integration tests — exercises the real `weir-server` binary.
 //!
 //! Each test uses [`WeirServer`] (from `weir-testkit`) to spawn the binary,
-//! wait for the socket to be ready, and clean everything up on drop. Tests are
-//! independent: each gets its own temp directory, socket path, WAB dir, and
-//! metrics port so they can run in parallel without interference.
+//! wait for the socket to be ready, and clean everything up on drop. Each test
+//! gets its own temp directory, socket path, WAB dir, and metrics port.
 //!
 //! # Running
 //!
-//! Each test spawns a real OS process with several threads. Running all tests
-//! with maximum parallelism can exhaust OS resources on dev machines. Use a
-//! bounded thread count to keep things stable:
-//!
 //! ```sh
-//! cargo test -p weir-server --test system -- --test-threads=4
+//! cargo test -p weir-server --test system
 //! ```
+//!
+//! The tests run one server at a time whatever `--test-threads` says: every
+//! `WeirServer` holds weir-testkit's `process_lock` for its lifetime (see the
+//! crate docs, "Test isolation"), so more threads only queue on that lock.
 //!
 //! These tests are Unix-only because weir-server only binds Unix sockets.
 
@@ -37,51 +36,27 @@ use weir_testkit::{RecordingSink, free_port, process_lock, weir_server};
 
 // Helper: sum all file bytes under a directory tree.
 fn wab_dir_bytes(dir: &Path) -> u64 {
-    let Ok(rd) = fs::read_dir(dir) else { return 0 };
-    let mut total = 0u64;
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            total += wab_dir_bytes(&p);
-        } else {
-            total += fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-        }
-    }
-    total
+    list_tree(dir)
+        .iter()
+        .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum()
 }
 
 // Helper: count .wab and .wab.sealed files in a directory tree.
 fn count_wab_files(dir: &Path, ext: &str) -> usize {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut count = 0;
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            count += count_wab_files(&p, ext);
-        } else if p.to_str().map(|s| s.ends_with(ext)).unwrap_or(false) {
-            count += 1;
-        }
-    }
-    count
+    list_tree(dir)
+        .iter()
+        .filter(|p| p.to_str().is_some_and(|s| s.ends_with(ext)))
+        .count()
 }
 
 // Helper: collect every byte from all files under a directory tree.
 fn read_wab_bytes(dir: &Path) -> Vec<u8> {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            out.extend_from_slice(&read_wab_bytes(&p));
-        } else if let Ok(bytes) = fs::read(&p) {
-            out.extend_from_slice(&bytes);
-        }
-    }
-    out
+    list_tree(dir)
+        .iter()
+        .filter_map(|p| fs::read(p).ok())
+        .flatten()
+        .collect()
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -189,8 +164,9 @@ fn buffered_push_also_gets_a_coordinate() {
     assert!(c.segment().ends_with(".wab.sealed"));
 }
 
-/// Lists every file under a directory tree, for a failure message that says
-/// what IS there rather than only what is missing.
+/// Lists every file under a directory tree, in `read_dir` order, depth first.
+/// The tree walk the other helpers here build on; also used in failure
+/// messages that say what IS there rather than only what is missing.
 fn list_tree(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(rd) = fs::read_dir(dir) else {
@@ -449,9 +425,7 @@ fn records_written_to_wab_on_disk() {
             .unwrap();
     }
 
-    // Give the flusher thread a moment to write.
-    thread::sleep(Duration::from_millis(100));
-
+    // Each Durable ack means the record's fsync completed: no wait needed.
     let active = count_wab_files(&srv.wab_dir, ".wab");
     let sealed = count_wab_files(&srv.wab_dir, ".wab.sealed");
     assert!(
@@ -668,28 +642,13 @@ fn wab_compression_off_writes_v1_segments() {
 /// `wab_dir`, searching shard subdirectories.
 fn find_first_segment_header(wab_dir: &std::path::Path) -> Option<[u8; 24]> {
     use std::io::Read;
-    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, out);
-            } else {
-                let name = p
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string();
-                if name.ends_with(".wab") || name.ends_with(".wab.sealed") {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    let mut found = Vec::new();
-    walk(wab_dir, &mut found);
+    let mut found: Vec<PathBuf> = list_tree(wab_dir)
+        .into_iter()
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.ends_with(".wab") || name.ends_with(".wab.sealed")
+        })
+        .collect();
     found.sort();
     for p in found {
         let mut buf = [0u8; 24];
@@ -1635,9 +1594,8 @@ fn wab_data_preserved_across_crash_restart() {
         "WAB data must persist across crash + restart"
     );
 
-    // Give the drain a moment to replay before scraping.
-    thread::sleep(Duration::from_millis(200));
-
+    // Recovery counts replayed records before the socket binds, and
+    // restart_in_place waits for the socket: no wait needed.
     // The strengthened assertion: recovery must replay every acked record.
     // Without this check, a recovery pass that quarantined every segment
     // (no replay) would pass this test — bytes would still be on disk
@@ -2861,26 +2819,18 @@ fn refused_duplicate_never_delivers_shared_metrics_port() {
 /// created, removed, renamed, resized or rewritten in between.
 fn tree_snapshot(dir: &Path) -> std::collections::BTreeMap<PathBuf, (u64, u64)> {
     use std::hash::{Hash, Hasher};
-    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, (u64, u64)>) {
-        let Ok(rd) = fs::read_dir(dir) else { return };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else {
-                let bytes = fs::read(&p).unwrap_or_default();
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                bytes.hash(&mut h);
-                out.insert(
-                    p.strip_prefix(root).unwrap().to_path_buf(),
-                    (bytes.len() as u64, h.finish()),
-                );
-            }
-        }
-    }
-    let mut out = std::collections::BTreeMap::new();
-    walk(dir, dir, &mut out);
-    out
+    list_tree(dir)
+        .into_iter()
+        .map(|p| {
+            let bytes = fs::read(&p).unwrap_or_default();
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            bytes.hash(&mut h);
+            (
+                p.strip_prefix(dir).unwrap().to_path_buf(),
+                (bytes.len() as u64, h.finish()),
+            )
+        })
+        .collect()
 }
 
 /// The owner's reproduction (2026-10-04), as a regression. Daemon B was started
@@ -4423,7 +4373,7 @@ fn concurrent_producers_to_same_shard_preserve_per_producer_order() {
 fn batch_deadline_timer_keeps_latency_bounded() {
     // 100 samples so the median and p95 are statistically meaningful.
     const SAMPLES: usize = 100;
-    const DEADLINE_MS: u64 = 20; // matches start_impl config
+    const DEADLINE_MS: u64 = 20; // the WeirServerBuilder default
     // Median should be very close to the deadline on an idle daemon — a 2×
     // ceiling here catches starvation regressions cleanly.
     const MEDIAN_CEILING: Duration = Duration::from_millis(DEADLINE_MS * 2); // 40 ms
@@ -4695,24 +4645,14 @@ fn weir_ctl_binary() -> PathBuf {
 /// which is the shape a fresh single-shard daemon that has not yet sealed
 /// anything is expected to have.
 fn find_active_wab_file(wab_dir: &Path) -> PathBuf {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, out);
-            } else if let Some(name) = p.file_name().and_then(|n| n.to_str())
-                && name.ends_with(".wab")
-                && !name.ends_with(".sealed")
-            {
-                out.push(p);
-            }
-        }
-    }
-    let mut found = Vec::new();
-    walk(wab_dir, &mut found);
+    let found: Vec<PathBuf> = list_tree(wab_dir)
+        .into_iter()
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| name.ends_with(".wab") && !name.ends_with(".sealed"))
+        })
+        .collect();
     assert_eq!(
         found.len(),
         1,
@@ -5221,27 +5161,11 @@ fn clickhouse_sink_end_to_end() {
 /// indistinguishable from "the metric is absent", which cost a debugging cycle:
 /// the implementation was correct and the test was reading it wrong.
 fn parse_metric_f64(body: &str, prefix: &str) -> f64 {
-    for line in body.lines() {
-        if line.starts_with(prefix)
-            && let Some(val) = line.split_whitespace().next_back()
-            && let Ok(n) = val.parse()
-        {
-            return n;
-        }
-    }
-    f64::NAN
+    weir_testkit::metrics::prefixed_sample(body, prefix).unwrap_or(f64::NAN)
 }
 
 fn parse_metric(body: &str, prefix: &str) -> u64 {
-    for line in body.lines() {
-        if line.starts_with(prefix)
-            && let Some(val) = line.split_whitespace().next_back()
-            && let Ok(n) = val.parse()
-        {
-            return n;
-        }
-    }
-    0
+    weir_testkit::metrics::prefixed_sample(body, prefix).unwrap_or(0)
 }
 
 /// Counts rows in a test-stack table by shelling into its container, so the
@@ -6609,12 +6533,7 @@ fn admin_json(srv: &weir_testkit::WeirServer, verb: &str, args: &str) -> serde_j
 
 /// A counter or gauge sample from a scrape; 0 if absent.
 fn scrape_value(srv: &weir_testkit::WeirServer, series: &str) -> f64 {
-    srv.scrape_metrics()
-        .lines()
-        .find(|l| l.starts_with(series) && l[series.len()..].starts_with(' '))
-        .and_then(|l| l.split_whitespace().next_back())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0)
+    weir_testkit::metrics::series_sample(&srv.scrape_metrics(), series).unwrap_or(0.0)
 }
 
 #[test]

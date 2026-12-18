@@ -61,6 +61,10 @@ type SpawnFn = Box<dyn FnOnce(DrainSpawnArgs) -> std::thread::JoinHandle<drain::
 /// `JoinHandle<drain::DrainExit>` for every sink, so the join sequence in
 /// `main` sees one handle type.
 pub(crate) struct DrainSpawner {
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "read only by sink_type(), a test helper")
+    )]
     sink_type: SinkType,
     spawn: SpawnFn,
 }
@@ -76,10 +80,8 @@ impl DrainSpawner {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "read by SP-M's hot-swap; pinned by the unit test")
-    )]
+    /// Which arm `build_drain_spawner` took; only its unit test asks.
+    #[cfg(test)]
     pub(crate) fn sink_type(&self) -> SinkType {
         self.sink_type
     }
@@ -115,7 +117,6 @@ fn require_sink_url(
 /// drain to returning a [`DrainSpawner`] that `main` spawns.
 pub(crate) fn build_drain_spawner(
     config: &Config,
-    _metrics: &Arc<Metrics>,
 ) -> Result<DrainSpawner, Box<dyn std::error::Error>> {
     match config.sink_type {
         SinkType::Noop => {
@@ -380,7 +381,7 @@ mod tests {
     fn the_noop_spawner_names_its_sink_and_runs_a_drain_that_exits_on_disconnect() {
         let config = noop_config("noop");
         let metrics = Arc::new(Metrics::new().0);
-        let spawner = build_drain_spawner(&config, &metrics).unwrap();
+        let spawner = build_drain_spawner(&config).unwrap();
         assert_eq!(spawner.sink_type(), SinkType::Noop);
 
         let (tx, rx) = crossbeam_channel::bounded::<PathBuf>(crate::wab::DRAIN_CHANNEL_CAPACITY);

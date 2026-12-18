@@ -54,7 +54,7 @@ fi
 
 # ── Bring up the stack ────────────────────────────────────────────────────────
 
-info "starting MySQL + Postgres via $COMPOSE_FILE"
+info "starting MySQL, Postgres, ClickHouse and MinIO via $COMPOSE_FILE"
 $COMPOSE up -d
 
 # Tear down on any exit (including failures) so the runner is safe to
@@ -132,9 +132,13 @@ info "WEIR_TEST_POSTGRES_URL=$WEIR_TEST_POSTGRES_URL"
 info "WEIR_TEST_CLICKHOUSE_URL=$WEIR_TEST_CLICKHOUSE_URL"
 info "WEIR_TEST_S3_ENDPOINT=$WEIR_TEST_S3_ENDPOINT"
 
-CARGO_FLAGS=""
+# One feature set for every run below: switching between the default set,
+# clickhouse-sink and s3-sink rebuilt weir-server and the system test each
+# time. Extra sinks compiled in change nothing for the others' tests, which
+# pick their sink by config and run by exact name.
+CARGO_FLAGS="--features clickhouse-sink,s3-sink"
 if [ "${RELEASE:-0}" = "1" ]; then
-    CARGO_FLAGS="--release"
+    CARGO_FLAGS="$CARGO_FLAGS --release"
     info "release build"
 else
     info "debug build (set RELEASE=1 for release)"
@@ -152,7 +156,7 @@ cargo test $CARGO_FLAGS -p weir-server --test system -- --ignored --exact \
 
 info "running clickhouse_sink_end_to_end"
 # shellcheck disable=SC2086
-cargo test $CARGO_FLAGS -p weir-server --features clickhouse-sink --test system -- --ignored --exact \
+cargo test $CARGO_FLAGS -p weir-server --test system -- --ignored --exact \
     clickhouse_sink_end_to_end
 
 # Both SQL engines in one test, because it is a comparison: byte-identical
@@ -194,7 +198,7 @@ cargo test $CARGO_FLAGS -p weir-server --test system -- --ignored --exact \
 # duplicating on every replay. Run them as a group so neither can be dropped.
 info "running the s3 sink suite (5 tests) against MinIO"
 # shellcheck disable=SC2086
-cargo test $CARGO_FLAGS -p weir-server --features s3-sink --test system -- \
+cargo test $CARGO_FLAGS -p weir-server --test system -- \
     --ignored --test-threads=1 s3_sink
 
 info "all sink integration tests passed"

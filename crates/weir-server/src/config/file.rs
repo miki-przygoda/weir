@@ -150,7 +150,7 @@ const BASE_SERVER_KEYS: &[&str] = &[
 /// `[server]` keys that exist in `RawServer` only when their sink feature is
 /// compiled in, mapped to that feature. On a build WITHOUT the feature, serde
 /// silently drops the key (RawServer has no field for it). Previously such a
-/// key was also in the flat `KNOWN_SERVER_KEYS` list, so `warn_unknown_keys`
+/// key was also in the flat `KNOWN_SERVER_KEYS` list, so `collect_unknown_key_warnings`
 /// stayed silent — the operator got no signal that their setting was ignored
 /// (F55). We now warn that the key needs a feature.
 const FEATURE_GATED_SERVER_KEYS: &[(&str, &str)] = &[
