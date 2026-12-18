@@ -468,7 +468,8 @@ impl<S: Read + Write> WeirClient<S> {
                 limit: MAX_PAYLOAD_HARD_CAP,
             });
         }
-        // copy_from_slice at the API boundary so downstream handling is zero-copy.
+        // Two copies: into the Payload here, then into the frame by encode().
+        // Encoding straight from `bytes` needs a slice encoder in weir-core.
         let payload = weir_core::Payload::copy_from_slice(bytes);
         let header = Header::new(message_type, durability, 0);
         let frame = Envelope::new(header, payload).encode();
