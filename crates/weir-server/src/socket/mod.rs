@@ -1646,7 +1646,8 @@ mod tests {
     // --test-threads=1 (CONTRIBUTING.md). In the daemon the window is harmless
     // because no producer can connect before the socket exists — but "called
     // once during single-threaded startup" is not the reason: the WAB flushers
-    // (main.rs:292) and workers (main.rs:306) are already running by then.
+    // (`wab::spawn_flushers`) and workers (`worker::spawn_workers_with`) are
+    // already running by then.
 
     #[tokio::test]
     #[cfg(unix)]

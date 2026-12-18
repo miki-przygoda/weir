@@ -958,7 +958,7 @@ fn probe_and_resume_stranded_with<S: Sink>(
     // Deliverable, not perfect. `Degraded` means "reachable but not fully
     // healthy" — the HTTP probe returns it for any 4xx outside 401/403/405/501,
     // which includes 404, what a method-routed framework answers for HEAD on a
-    // POST-only ingest path (`sink/http.rs:645`). Commits over such a sink
+    // POST-only ingest path (`HttpSink::probe_health` in `sink/http.rs`). Commits over such a sink
     // succeed; only the probe 4xxes. Requiring `Healthy` here made Degraded a
     // STICKIER failure than Down — a sink that went down and came back healthy
     // un-stranded its backlog, while one that came back degraded never did, for

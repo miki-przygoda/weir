@@ -264,7 +264,7 @@ pub(crate) fn recover_segment(
     // 16 MiB of random data produces 16,777,614 bytes). Comparing against the
     // flat cap regardless of compression turns an acked record into
     // "corruption" and truncates every acked record behind it. Mirrors the
-    // writer's cap selection (segment.rs:139-142).
+    // writer's `stored_cap` selection in segment.rs.
     let header_meta = parse_segment_header(&header_buf)
         .map_err(|e| quarantine_and_count(path, wab_dir, metrics, &e.to_string()))?;
     let max_stored = match header_meta.compression {
