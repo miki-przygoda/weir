@@ -696,7 +696,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Sink selection (spec §5.12). The drain owns the drain channel's only
     // Receiver; the flushers hold the only Senders.
-    let drain_spawner = sink::select::build_drain_spawner(&config, &metrics)?;
+    let drain_spawner = sink::select::build_drain_spawner(&config)?;
     let drain_handle = drain_spawner.spawn(sink::select::DrainSpawnArgs {
         rx: drain_rx,
         config: drain_config,
@@ -840,7 +840,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     max_connections: config.max_connections,
                     max_payload_bytes: config.max_payload_bytes,
                     max_batch_records: config.max_batch_records,
-                    shard_count: config.shard_count,
                     shutdown_timeout_secs: config.shutdown_timeout_secs,
                     connection_read_timeout_secs: config.connection_read_timeout_secs,
                     handshake_timeout_secs: config.tls_handshake_timeout_secs,

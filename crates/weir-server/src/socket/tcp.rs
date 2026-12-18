@@ -66,10 +66,6 @@ pub struct TcpConfig {
     pub max_payload_bytes: usize,
     /// Ceiling on records in one `PushBatch`; see `SocketConfig`.
     pub max_batch_records: usize,
-    /// Total number of WAB shards. Informational; routing is the
-    /// [`ShardRouter`](super::route::ShardRouter)'s, which `run` is handed.
-    #[allow(dead_code, reason = "informational; routing is the ShardRouter's")]
-    pub shard_count: usize,
     /// How long to wait for in-flight connections to finish after the shutdown
     /// signal before aborting them.
     pub shutdown_timeout_secs: u64,
@@ -478,7 +474,6 @@ mod tests {
             max_connections: 4,
             max_payload_bytes: 1 << 20,
             max_batch_records: 64,
-            shard_count: 1,
             shutdown_timeout_secs: 30, // the drain is NOT what closes the listener
             connection_read_timeout_secs: 30,
             handshake_timeout_secs: 5,
