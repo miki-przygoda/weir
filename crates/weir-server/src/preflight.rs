@@ -189,16 +189,9 @@ mod tests {
     use super::*;
     use crate::config::PartialConfig;
     use std::path::{Path, PathBuf};
+    use weir_testkit::free_port;
 
     /// A free loopback port: bind `:0`, read it, release it.
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
-
     /// A scratch dir with a `wab` subdir, and a validated `Config` whose
     /// socket lives in the dir and whose metrics port is free. `edit` adjusts
     /// the CLI layer before validation.
