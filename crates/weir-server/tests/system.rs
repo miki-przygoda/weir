@@ -425,9 +425,7 @@ fn records_written_to_wab_on_disk() {
             .unwrap();
     }
 
-    // Give the flusher thread a moment to write.
-    thread::sleep(Duration::from_millis(100));
-
+    // Each Durable ack means the record's fsync completed: no wait needed.
     let active = count_wab_files(&srv.wab_dir, ".wab");
     let sealed = count_wab_files(&srv.wab_dir, ".wab.sealed");
     assert!(
@@ -1596,9 +1594,8 @@ fn wab_data_preserved_across_crash_restart() {
         "WAB data must persist across crash + restart"
     );
 
-    // Give the drain a moment to replay before scraping.
-    thread::sleep(Duration::from_millis(200));
-
+    // Recovery counts replayed records before the socket binds, and
+    // restart_in_place waits for the socket: no wait needed.
     // The strengthened assertion: recovery must replay every acked record.
     // Without this check, a recovery pass that quarantined every segment
     // (no replay) would pass this test — bytes would still be on disk
