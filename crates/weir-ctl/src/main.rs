@@ -347,7 +347,7 @@ enum QuarantineCommand {
     /// --durability buffered is refused: its ack means only "entered the
     /// in-memory queue", not durably written, and this command deletes what is
     /// often the only surviving copy of the record once every push is
-    /// accepted. Use sync or batched (the default).
+    /// accepted. Use durable (the default).
     Requeue {
         /// Path to the daemon's WAB directory.
         #[arg(long, env = "WEIR_WAB_DIR")]
@@ -2063,7 +2063,7 @@ fn quarantine_requeue_write(
              the in-memory queue\", not durably written, and this command deletes the \
              quarantined segment — often the only surviving copy of the record — once every \
              push is accepted. A crash between that ack and the next fsync would lose the \
-             record for good. Use sync or batched (the default)."
+             record for good. Use durable (the default)."
                 .to_string(),
         );
     }
