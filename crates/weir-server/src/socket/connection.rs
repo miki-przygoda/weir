@@ -108,6 +108,33 @@ pub struct ConnectionConfig {
     pub wab_ownership_lost: Arc<AtomicBool>,
 }
 
+impl ConnectionConfig {
+    /// The per-connection config both accept loops (Unix and TCP) build once,
+    /// with the payload and batch caps clamped to their hard caps and
+    /// `shard_id` 0, which the loop overrides per connection.
+    pub(crate) fn template(
+        max_payload_bytes: usize,
+        max_batch_records: usize,
+        read_timeout_secs: u64,
+        wab_max_bytes: u64,
+        wab_bytes_now: &Arc<AtomicU64>,
+        wab_cap_rejecting: &Arc<AtomicBool>,
+        wab_ownership_lost: &Arc<AtomicBool>,
+    ) -> Self {
+        ConnectionConfig {
+            max_payload_bytes: max_payload_bytes.min(weir_core::MAX_PAYLOAD_HARD_CAP),
+            max_batch_records: max_batch_records.min(weir_core::MAX_BATCH_RECORDS_HARD_CAP),
+            read_timeout: Duration::from_secs(read_timeout_secs),
+            ack_timeout: ACK_TIMEOUT,
+            shard_id: 0,
+            wab_max_bytes,
+            wab_bytes_now: Arc::clone(wab_bytes_now),
+            wab_cap_rejecting: Arc::clone(wab_cap_rejecting),
+            wab_ownership_lost: Arc::clone(wab_ownership_lost),
+        }
+    }
+}
+
 /// Handles one client connection: parses frames in a loop, queues work units,
 /// and sends Ack/Nack responses.
 ///

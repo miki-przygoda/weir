@@ -130,22 +130,16 @@ pub async fn run(
     })?;
     info!(addr = %local_addr, "TCP+mTLS listener accepting");
 
-    let effective_cap = config
-        .max_payload_bytes
-        .min(weir_core::MAX_PAYLOAD_HARD_CAP);
-    let conn_cfg_template = ConnectionConfig {
-        max_payload_bytes: effective_cap,
-        max_batch_records: config
-            .max_batch_records
-            .min(weir_core::MAX_BATCH_RECORDS_HARD_CAP),
-        read_timeout: Duration::from_secs(config.connection_read_timeout_secs),
-        ack_timeout: crate::socket::connection::ACK_TIMEOUT,
-        shard_id: 0, // overridden per connection below
-        wab_max_bytes: config.wab_max_bytes,
-        wab_bytes_now: Arc::clone(&config.wab_bytes_now),
-        wab_cap_rejecting: Arc::clone(&config.wab_cap_rejecting),
-        wab_ownership_lost: Arc::clone(&config.wab_ownership_lost),
-    };
+    // shard_id is overridden per connection below.
+    let conn_cfg_template = ConnectionConfig::template(
+        config.max_payload_bytes,
+        config.max_batch_records,
+        config.connection_read_timeout_secs,
+        config.wab_max_bytes,
+        &config.wab_bytes_now,
+        &config.wab_cap_rejecting,
+        &config.wab_ownership_lost,
+    );
     let handshake_timeout = Duration::from_secs(config.handshake_timeout_secs);
 
     // Broadcasts shutdown to every in-flight handler so they can exit cleanly
