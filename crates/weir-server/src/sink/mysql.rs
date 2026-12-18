@@ -242,9 +242,7 @@ impl MySqlSink {
         })
     }
 
-    /// Build the multi-row INSERT statement for a batch of size `n`. Public
-    /// for unit testing; do not call from the hot path (commit() already
-    /// inlines this).
+    /// Build the multi-row INSERT statement for a batch of size `n`.
     pub(crate) fn build_insert_sql(&self, n: usize) -> String {
         let verb = match self.config.insert_mode {
             InsertMode::Ignore => "INSERT IGNORE INTO",
