@@ -142,10 +142,6 @@ impl WeirServer {
             .unwrap_or_else(|e| panic!("failed to connect to {}: {e}", self.socket_path.display()))
     }
 
-    pub fn metrics_url(&self) -> String {
-        format!("http://127.0.0.1:{}/metrics", self.metrics_port)
-    }
-
     /// The `127.0.0.1:<port>` the TCP+mTLS listener is bound to. Panics if the
     /// server was started without a [`tls`](WeirServerBuilder::tls) fixture
     /// (Unix-only). The port is pre-allocated by the harness and written into
