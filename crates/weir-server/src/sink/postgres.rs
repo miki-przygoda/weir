@@ -307,6 +307,7 @@ impl PostgresSink {
 
     /// Build the multi-row INSERT statement for a batch of size `n`.
     pub(crate) fn build_insert_sql(&self, n: usize) -> String {
+        use std::fmt::Write as _; // writing to a String is infallible
         let suffix = match self.config.insert_mode {
             InsertMode::OnConflictDoNothing => " ON CONFLICT DO NOTHING",
             InsertMode::Plain => "",
@@ -318,10 +319,11 @@ impl PostgresSink {
             // PG uses $1, $2, … positional parameters. One parameter per row:
             // the BYTEA payload.
             None => {
-                let placeholders: String = (1..=n)
-                    .map(|i| format!("(${i})"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let mut placeholders = String::with_capacity(n * 10);
+                for i in 1..=n {
+                    let sep = if i == 1 { "" } else { ", " };
+                    let _ = write!(placeholders, "{sep}(${i})");
+                }
                 format!(
                     "INSERT INTO \"{}\" (\"{}\") VALUES {placeholders}{suffix}",
                     self.config.table, self.config.column
@@ -333,10 +335,11 @@ impl PostgresSink {
             // UNIQUE constraint is on, and a reader of a slow-query log
             // should see the key before the blob.
             Some(id_column) => {
-                let placeholders: String = (0..n)
-                    .map(|row| format!("(${}, ${})", row * 2 + 1, row * 2 + 2))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let mut placeholders = String::with_capacity(n * 18);
+                for row in 0..n {
+                    let sep = if row == 0 { "" } else { ", " };
+                    let _ = write!(placeholders, "{sep}(${}, ${})", row * 2 + 1, row * 2 + 2);
+                }
                 format!(
                     "INSERT INTO \"{}\" (\"{}\", \"{}\") VALUES {placeholders}{suffix}",
                     self.config.table, id_column, self.config.column
