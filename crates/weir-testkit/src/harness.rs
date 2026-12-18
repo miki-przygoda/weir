@@ -385,8 +385,7 @@ impl Drop for WeirServer {
 impl WeirServerBuilder {
     /// Reseeds the builder with the load-test defaults: 4 shards, 4 workers,
     /// `batch_size=64`, `log_level="error"`, `batch_deadline_ms` from the
-    /// `WEIR_BENCH_DEADLINE` env var (default 1). Equivalent to the
-    /// pre-extraction `LoadHandle::start_impl` defaults.
+    /// `WEIR_BENCH_DEADLINE` env var (default 1).
     pub fn bench_preset(mut self) -> Self {
         self.shard_count = 4;
         self.worker_count = 4;

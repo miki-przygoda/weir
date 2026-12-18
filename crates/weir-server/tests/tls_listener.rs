@@ -12,7 +12,8 @@
 //!
 //! The client uses `server_name = "weir-server"` to match the fixture server
 //! cert's SAN (rcgen sets every Subject CN to a generic value, so we assert on
-//! SAN-driven name verification, never on CN). See the Task 6 fixture notes.
+//! SAN-driven name verification, never on CN). The fixtures are
+//! `weir_testkit::tls`.
 
 #![cfg(feature = "tls")]
 

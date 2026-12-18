@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 /// allocation (the ask-the-OS-for-port-0 pattern has a brief TOCTOU window
 /// that's only safe if one test holds it at a time).
 ///
-/// Held across the lifetime of the handle, not just during `start_impl`,
+/// Held across the lifetime of the handle, not just during start-up,
 /// because the WAB / segment / drain threads can still race on temp files
 /// if two daemons share the temp-dir parent.
 pub fn process_lock() -> &'static std::sync::Mutex<()> {

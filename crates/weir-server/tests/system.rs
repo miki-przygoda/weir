@@ -4422,7 +4422,7 @@ fn concurrent_producers_to_same_shard_preserve_per_producer_order() {
 fn batch_deadline_timer_keeps_latency_bounded() {
     // 100 samples so the median and p95 are statistically meaningful.
     const SAMPLES: usize = 100;
-    const DEADLINE_MS: u64 = 20; // matches start_impl config
+    const DEADLINE_MS: u64 = 20; // the WeirServerBuilder default
     // Median should be very close to the deadline on an idle daemon — a 2×
     // ceiling here catches starvation regressions cleanly.
     const MEDIAN_CEILING: Duration = Duration::from_millis(DEADLINE_MS * 2); // 40 ms

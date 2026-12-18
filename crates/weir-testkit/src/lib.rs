@@ -2,8 +2,8 @@
 //!
 //! Spawns the daemon as a real child process, manages temp directories,
 //! and exposes lifecycle helpers (graceful + ungraceful shutdown, restart,
-//! metrics scraping). Used by `weir-server`'s `tests/system.rs` and
-//! `tests/load.rs`.
+//! metrics scraping). Used by `weir-server`'s integration tests (`system.rs`,
+//! the `load*` suites, the TLS suites and others).
 //!
 //! # Quick start
 //!
