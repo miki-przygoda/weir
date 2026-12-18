@@ -1911,14 +1911,6 @@ fn quarantine_requeue_plan(q_dir: &Path) -> Result<QuarantineRequeuePlan, String
     Ok(plan)
 }
 
-/// The sentence this dry run exists to make explicit: requeueing WILL re-send
-/// records that already reached the sink, and a dedup-capable sink will NOT
-/// filter them. Shared verbatim between the human and `--json` (`note`)
-/// output so the two can't drift into saying different things about the same
-/// run — the exact drift class Task 4's own brief warns against (the plan's
-/// first commit-message draft claimed the dedup token *would* save you; it
-/// does not, because the token covers a batch's boundaries as well as its
-/// contents, and a requeue re-batches).
 /// What `dl requeue` tells an operator about duplicates, in one place so the
 /// human and any future machine-readable output cannot drift apart — the same
 /// reason [`QUARANTINE_REQUEUE_DUPLICATE_WARNING`] exists.
@@ -1934,6 +1926,12 @@ const DL_REQUEUE_DUPLICATE_WARNING: &str = "Re-delivery is at-least-once: a reco
      per-record idempotency key covers a record's WAB coordinate as well as its bytes, and a \
      requeue re-pushes into a new segment, so the sink sees genuinely distinct records.";
 
+/// The sentence the quarantine requeue dry run exists to make explicit:
+/// requeueing WILL re-send records that already reached the sink, and a
+/// dedup-capable sink will NOT filter them. Shared verbatim between the human
+/// and `--json` (`note`) output so the two can't drift into saying different
+/// things about the same run. The dedup token does not save you: it covers a
+/// batch's boundaries as well as its contents, and a requeue re-batches.
 const QUARANTINE_REQUEUE_DUPLICATE_WARNING: &str = "requeueing WILL re-send records that already reached the sink: recovery delivered the \
      valid prefix when it sealed it, and that prefix lives in the same file as the preserved \
      tail. A dedup-capable sink will NOT filter these duplicates — the dedup token is derived \
