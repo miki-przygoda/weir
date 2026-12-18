@@ -200,7 +200,6 @@ const NO_UID: u64 = u64::MAX;
 
 // ── Drain ────────────────────────────────────────────────────────────────
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InFlight {
     /// `wab::segment::segment_address` of the segment.
@@ -211,7 +210,6 @@ pub(crate) struct InFlight {
     pub next_retry_at_ms: Option<u64>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequeueResult {
     pub ticket: u64,
@@ -223,7 +221,6 @@ pub(crate) struct RequeueResult {
     pub at_ms: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrainExitReason {
     Stopped,
@@ -231,7 +228,6 @@ pub(crate) enum DrainExitReason {
     GaveUp,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 constructs these
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DrainExitInfo {
     pub reason: DrainExitReason,
@@ -251,6 +247,7 @@ fn drain_code(v: &DrainStateValue) -> DrainStateCode {
     }
 }
 
+#[cfg(test)]
 fn drain_value(c: DrainStateCode) -> DrainStateValue {
     match c {
         DrainStateCode::Draining => DrainStateValue::draining,
@@ -281,15 +278,12 @@ pub(crate) struct DrainCell {
     pub(crate) replay_total: AtomicU64,
     pub(crate) replay_remaining: AtomicU64,
     pub(crate) blocked_since_ms: AtomicU64,
-    #[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain's stop path) reads it
     pub(crate) stopping: AtomicBool,
-    #[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain's stop path) reads it
     pub(crate) deadline_ms: AtomicU64,
     pub(crate) last_requeue: ArcSwapOption<RequeueResult>,
     pub(crate) exit: ArcSwapOption<DrainExitInfo>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain) and PR 6 (pause uid) write these
 impl DrainCell {
     pub(crate) fn new() -> Self {
         DrainCell {
@@ -322,6 +316,7 @@ impl DrainCell {
             self.state_since_ms.store(unix_ms_now(), Ordering::Relaxed);
         }
     }
+    #[cfg(test)]
     pub(crate) fn state(&self) -> Option<DrainStateValue> {
         let enc = self.state.load(Ordering::Acquire);
         if enc == 0 {
@@ -360,6 +355,7 @@ impl DrainCell {
         self.last_progress_ms
             .store(unix_ms_now(), Ordering::Relaxed);
     }
+    #[cfg(test)]
     pub(crate) fn stamp_progress(&self) {
         self.last_progress_ms
             .store(unix_ms_now(), Ordering::Relaxed);
@@ -478,7 +474,6 @@ pub(crate) struct SinkCell {
     pub(crate) probe_reason: ArcSwapOption<String>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 2 (the drain) writes these
 impl SinkCell {
     pub(crate) fn new() -> Self {
         SinkCell {

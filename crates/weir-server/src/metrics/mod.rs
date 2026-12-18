@@ -65,9 +65,8 @@ pub struct SegmentStateLabel {
     pub state: SegmentState,
 }
 
-// `open` is defined for metric completeness; wiring it requires threading metrics
-// into ShardWriter in segment.rs, which is deferred.
-#[allow(non_camel_case_types, dead_code)]
+// `open` is counted when `ShardWriter` opens a segment (wab/segment.rs).
+#[allow(non_camel_case_types)]
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelValue)]
 pub enum SegmentState {
     open,
@@ -837,13 +836,10 @@ pub(crate) struct Metrics {
     pub wab_oldest_undelivered_age_seconds: Gauge<f64, AtomicU64>,
     pub wab_active_segment_age_seconds: Family<ShardLabel, Gauge<f64, AtomicU64>>,
     pub drain_pending_segments: Family<DrainQueueLabel, Gauge<f64, AtomicU64>>,
-    #[allow(dead_code)] // written from PR 2 (the drain)
     pub drain_replay_remaining_segments: Gauge<f64, AtomicU64>,
     pub drain_heartbeat_age_seconds: Gauge<f64, AtomicU64>,
     pub drain_commit_in_flight_seconds: Gauge<f64, AtomicU64>,
-    #[allow(dead_code)] // written from PR 2 (the drain)
     pub drain_paused: Gauge<f64, AtomicU64>,
-    #[allow(dead_code)] // written from PR 2 (the drain)
     pub drain_generation: Gauge<f64, AtomicU64>,
     pub sink_last_success_timestamp_seconds: Gauge<f64, AtomicU64>,
     pub sink_last_failure_timestamp_seconds: Family<SinkFailureLabel, Gauge<f64, AtomicU64>>,
@@ -861,9 +857,7 @@ pub(crate) struct Metrics {
     /// in-flight work. 0 until T2 (`request_stop`) sets it.
     pub drain_shutdown_deadline_seconds: Gauge<f64, AtomicU64>,
     pub records_nack_internal: Family<NackInternalLabel, Counter<u64, AtomicU64>>,
-    #[allow(dead_code)] // written from PR 3 (the accept loop)
     pub connections_refused_no_live_shard: Counter<u64, AtomicU64>,
-    #[allow(dead_code)] // written from PR 2 (the drain)
     pub drain_segments_abandoned: Counter<u64, AtomicU64>,
     pub wab_segments_not_handed_off: Family<NotHandedOffLabel, Counter<u64, AtomicU64>>,
 }

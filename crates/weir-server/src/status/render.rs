@@ -5,8 +5,8 @@ use super::board::{DEPTH_UNPUBLISHED, QUEUE_UNPUBLISHED, StatusBoard};
 use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 use weir_status::{
-    AdminStatusDoc, BacklogEvidence, BusyEvidence, CapEvidence, ChannelEvidence, Evaluation,
-    Evidence, IdentityEvidence, Source, Thresholds,
+    AdminStatusDoc, BacklogEvidence, BusyEvidence, CapEvidence, ChannelEvidence, Evidence,
+    IdentityEvidence, Source, Thresholds,
 };
 
 pub(crate) struct StatusSnapshot {
@@ -14,14 +14,14 @@ pub(crate) struct StatusSnapshot {
     identity: IdentityEvidence,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // PR 5 / PR 6 call these
 impl StatusSnapshot {
     pub(crate) fn evidence(&self) -> Evidence {
         self.evidence.clone()
     }
     /// The admin document with no liveness checks selected and default
-    /// thresholds; PR 5's router overwrites the three liveness fields.
-    pub(crate) fn admin_doc(&self, eval: &Evaluation) -> AdminStatusDoc {
+    /// thresholds, for tests.
+    #[cfg(test)]
+    pub(crate) fn admin_doc(&self, eval: &weir_status::Evaluation) -> AdminStatusDoc {
         AdminStatusDoc::build(
             &self.identity,
             &self.evidence,
