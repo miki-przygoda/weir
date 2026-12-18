@@ -1435,9 +1435,6 @@ fn wait_slice(
     channel_gone: &mut bool,
 ) -> Wait {
     ctx.hb.bump();
-    if ctx.control.stop_requested() {
-        ctx.publish.stopping(ctx.control.deadline_unix_ms());
-    }
     if ctx.control.absorbing() {
         while let Ok(p) = rx.try_recv() {
             pending.push_back(p);
@@ -1701,9 +1698,6 @@ fn drain_thread_with<S: Sink>(
             // ── Draining ─────────────────────────────────────────────────────
             DrainState::Draining => {
                 enter_arm(publish, &metrics, DrainStateValue::draining, 0);
-                if control.stop_requested() {
-                    publish.stopping(control.deadline_unix_ms());
-                }
                 if let Some(reason) =
                     stop_exit(control, pending.is_empty() && backlog.is_empty(), &drain_rx)
                 {

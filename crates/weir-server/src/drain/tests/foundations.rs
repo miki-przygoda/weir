@@ -1655,13 +1655,6 @@ fn the_drain_publishes_its_progress_to_the_board() {
     assert_eq!(board.drain.state(), Some(DrainStateValue::draining));
 
     control.request_stop(Duration::from_secs(30));
-    wait_for(2, "stopping is published", || {
-        board.drain.stopping.load(Relaxed)
-    });
-    assert_eq!(
-        Some(board.drain.deadline_ms.load(Relaxed)),
-        control.deadline_unix_ms()
-    );
 
     let exit = join_within(h, Duration::from_secs(5));
     assert_eq!(exit.reason, DrainExitReason::Stopped);

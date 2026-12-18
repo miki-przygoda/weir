@@ -278,8 +278,6 @@ pub(crate) struct DrainCell {
     pub(crate) replay_total: AtomicU64,
     pub(crate) replay_remaining: AtomicU64,
     pub(crate) blocked_since_ms: AtomicU64,
-    pub(crate) stopping: AtomicBool,
-    pub(crate) deadline_ms: AtomicU64,
     pub(crate) last_requeue: ArcSwapOption<RequeueResult>,
     pub(crate) exit: ArcSwapOption<DrainExitInfo>,
 }
@@ -303,8 +301,6 @@ impl DrainCell {
             replay_total: AtomicU64::new(0),
             replay_remaining: AtomicU64::new(0),
             blocked_since_ms: AtomicU64::new(NONE_MS),
-            stopping: AtomicBool::new(false),
-            deadline_ms: AtomicU64::new(NONE_MS),
             last_requeue: ArcSwapOption::empty(),
             exit: ArcSwapOption::empty(),
         }
@@ -371,11 +367,6 @@ impl DrainCell {
     /// 0 clears.
     pub(crate) fn set_blocked_since(&self, unix_ms: u64) {
         self.blocked_since_ms.store(unix_ms, Ordering::Relaxed);
-    }
-    pub(crate) fn set_stopping(&self, deadline_unix_ms: Option<u64>) {
-        self.deadline_ms
-            .store(deadline_unix_ms.unwrap_or(NONE_MS), Ordering::Relaxed);
-        self.stopping.store(true, Ordering::Release);
     }
     pub(crate) fn set_last_requeue(&self, result: RequeueResult) {
         self.last_requeue.store(Some(Arc::new(result)));
@@ -1120,8 +1111,7 @@ mod tests {
         assert_eq!(*b.recent.load_full(), RecentCounters::default());
     }
 
-    /// Every DrainCell writer PR 2 calls reaches the evidence (or, for the
-    /// stop intent the evidence does not carry, its own cell).
+    /// Every DrainCell writer the drain calls reaches the evidence.
     #[test]
     fn the_remaining_drain_writers_reach_the_evidence() {
         // Through the crate::status re-exports PR 2 imports.
@@ -1170,17 +1160,6 @@ mod tests {
             d.evidence(None, None, None).unwrap().blocked_since_unix_ms,
             None,
             "0 clears"
-        );
-
-        assert!(!d.stopping.load(Ordering::Acquire));
-        d.set_stopping(Some(1_234));
-        assert!(d.stopping.load(Ordering::Acquire));
-        assert_eq!(d.deadline_ms.load(Ordering::Relaxed), 1_234);
-        d.set_stopping(None);
-        assert_eq!(
-            d.deadline_ms.load(Ordering::Relaxed),
-            NONE_MS,
-            "no deadline"
         );
 
         d.set_exit(DrainExitInfo {
