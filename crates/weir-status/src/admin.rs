@@ -46,7 +46,7 @@ impl Verb {
         Verb::DrainRetryStranded,
     ];
 
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Verb::Status => "status",
             Verb::Reload => "reload",

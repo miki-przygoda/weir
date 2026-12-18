@@ -1,6 +1,7 @@
 //! `weir.status/v1`, admin rendering (spec §9.1). The public rendering is a
 //! separate type built from this one (PR 5). Conventions: times are unix-ms
 //! integers, ages f64 seconds, an unknown value is `null`. Additive-only.
+use crate::admin::Verb;
 use crate::codes::ConditionCode;
 use crate::condition::{Condition, Evaluation, Thresholds};
 use crate::config::{ConfigValue, PublicConfig};
@@ -13,13 +14,16 @@ use std::collections::BTreeMap;
 pub const SCHEMA: &str = "weir.status/v1";
 pub const CHANNEL_CAPACITY: u64 = 256;
 pub const ADMIN_PROTOCOL: u32 = 1;
-pub const ADMIN_VERBS: [&str; 5] = [
-    "status",
-    "reload",
-    "drain.pause",
-    "drain.resume",
-    "drain.retry_stranded",
-];
+/// The admin protocol's verbs, in `Verb::ALL` order.
+pub const ADMIN_VERBS: [&str; Verb::ALL.len()] = {
+    let mut out = [""; Verb::ALL.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = Verb::ALL[i].as_str();
+        i += 1;
+    }
+    out
+};
 /// Spec §10: the document is bounded at 256 shards and 40 conditions.
 pub const MAX_DOC_SHARDS: usize = 256;
 pub const MAX_DOC_CONDITIONS: usize = 40;
