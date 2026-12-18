@@ -12,39 +12,16 @@
 //! of `crc32fast` and `sha2`. So a vector can only pass here if both stacks
 //! agree on every byte of the frame *and* of the record-id digest.
 
+mod common;
+
+use common::{durability_name, from_hex, message_type_name, to_hex};
 use serde_json::Value;
 use weir_core::{
-    COORDINATE_FIXED_LEN, COORDINATE_VERSION, CoordinateError, Durability, Envelope,
-    MAX_SEGMENT_NAME_LEN, MAX_TRACKED_ACK_PAYLOAD_LEN, MessageType, RecordCoordinate, WIRE_VERSION,
+    COORDINATE_FIXED_LEN, COORDINATE_VERSION, CoordinateError, Envelope, MAX_SEGMENT_NAME_LEN,
+    MAX_TRACKED_ACK_PAYLOAD_LEN, RecordCoordinate, WIRE_VERSION,
 };
 
 const VECTORS_JSON: &str = include_str!("../../../docs/conformance/wire_v1_tracked_vectors.json");
-
-fn from_hex(s: &str) -> Vec<u8> {
-    assert!(
-        s.len().is_multiple_of(2),
-        "hex string must have even length: {s:?}"
-    );
-    fn nibble(c: u8) -> u8 {
-        match c {
-            b'0'..=b'9' => c - b'0',
-            b'a'..=b'f' => c - b'a' + 10,
-            _ => panic!("invalid hex digit: {:?}", c as char),
-        }
-    }
-    s.as_bytes()
-        .chunks(2)
-        .map(|pair| (nibble(pair[0]) << 4) | nibble(pair[1]))
-        .collect()
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
 
 /// Maps a `CoordinateError` to the stable tag the vectors name. This is the
 /// contract surface: every coordinate rejection vector names one of these.
@@ -59,32 +36,6 @@ fn coordinate_error_tag(e: &CoordinateError) -> &'static str {
         // tag here before a vector can reference it, rather than being silently
         // mis-tagged as an existing one.
         other => panic!("conformance: unmapped CoordinateError variant {other:?}"),
-    }
-}
-
-fn message_type_name(mt: MessageType) -> &'static str {
-    match mt {
-        MessageType::Push => "Push",
-        MessageType::Ack => "Ack",
-        MessageType::Nack => "Nack",
-        MessageType::HealthCheck => "HealthCheck",
-        MessageType::HealthCheckResponse => "HealthCheckResponse",
-        MessageType::PushTracked => "PushTracked",
-        MessageType::AckTracked => "AckTracked",
-        MessageType::PushBatch => "PushBatch",
-        MessageType::AckBatch => "AckBatch",
-        // MessageType is #[non_exhaustive] since 4.0, because a new message
-        // type is additive on the wire (bytes 0x08-0xFF are reserved) and
-        // should be additive in the API too. A vector naming a type this build
-        // does not know is a real failure, not something to render as "unknown".
-        other => panic!("conformance: unmapped MessageType variant {other:?}"),
-    }
-}
-
-fn durability_name(d: Durability) -> &'static str {
-    match d {
-        Durability::Durable => "Durable",
-        Durability::Buffered => "Buffered",
     }
 }
 
