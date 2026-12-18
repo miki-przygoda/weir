@@ -429,13 +429,7 @@ impl DedupToken {
 
     /// Lower-hex, 64 characters, no prefix.
     pub fn to_hex(&self) -> String {
-        use std::fmt::Write as _;
-        let mut out = String::with_capacity(64);
-        for b in self.0 {
-            // Writing to a String is infallible.
-            let _ = write!(out, "{b:02x}");
-        }
-        out
+        hex_lower(&self.0)
     }
 
     /// `sha256:<lower-hex>` — the form an HTTP `Idempotency-Key` wants, where
@@ -443,6 +437,17 @@ impl DedupToken {
     pub fn to_prefixed_hex(&self) -> String {
         format!("sha256:{}", self.to_hex())
     }
+}
+
+/// Lower-hex, two characters per byte, no prefix.
+fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        // Writing to a String is infallible.
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 impl std::fmt::Debug for DedupToken {
@@ -547,13 +552,7 @@ impl RecordId {
 
     /// Lower-hex, 64 characters, no prefix.
     pub fn to_hex(&self) -> String {
-        use std::fmt::Write as _;
-        let mut out = String::with_capacity(64);
-        for b in self.0 {
-            // Writing to a String is infallible.
-            let _ = write!(out, "{b:02x}");
-        }
-        out
+        hex_lower(&self.0)
     }
 
     /// `sha256:<lower-hex>` — the form an HTTP `Idempotency-Key` wants.

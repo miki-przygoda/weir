@@ -394,18 +394,8 @@ fn redact_sink_url_echo(text: &str, sink_url: &str) -> String {
 fn payload_idempotency_key(payload: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(payload);
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(7 + 64);
-    out.push_str("sha256:");
-    for byte in digest {
-        // Manual hex avoids pulling in the `hex` crate.
-        out.push(HEX_CHARS[(byte >> 4) as usize] as char);
-        out.push(HEX_CHARS[(byte & 0xf) as usize] as char);
-    }
-    out
+    format!("sha256:{}", super::batch_key::hex_lower(&hasher.finalize()))
 }
-
-const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
 
 /// Parses the delay-seconds form of an HTTP `Retry-After` header value.
 /// Returns `None` for the HTTP-date form (not supported in v0), values that

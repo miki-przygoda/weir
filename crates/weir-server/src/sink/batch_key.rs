@@ -63,11 +63,15 @@ pub(crate) fn batch_key_hex(batch: &SinkBatch) -> String {
 /// `sha256("{created_at:016x}-{first_record_id_hex}-{count}")` in lowercase
 /// hex.
 fn coordinate_key_hex(created_at: i64, first_record_id_hex: &str, count: usize) -> String {
-    use std::fmt::Write as _;
     let preimage = format!("{:016x}-{first_record_id_hex}-{count}", created_at as u64);
-    let digest = Sha256::digest(preimage.as_bytes());
-    let mut out = String::with_capacity(64);
-    for b in digest {
+    hex_lower(&Sha256::digest(preimage.as_bytes()))
+}
+
+/// Lower-hex, two characters per byte, no prefix.
+pub(super) fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
         // Writing to a String is infallible.
         let _ = write!(out, "{b:02x}");
     }
