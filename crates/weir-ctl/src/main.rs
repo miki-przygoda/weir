@@ -1149,12 +1149,29 @@ fn cmd_dl_drop(wab_dir: &Path, yes: bool, json: bool) -> Result<(), String> {
 /// any partial result — if the header is invalid or any record fails to decode,
 /// so a corrupt segment is never partially requeued.
 fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
+    let mut out = Vec::new();
+    walk_segment_records(path, |p| out.push(p))?;
+    Ok(out)
+}
+
+/// As [`read_segment_records`], but only counts: the same checks, without
+/// keeping every payload of the segment in memory.
+fn count_segment_records(path: &Path) -> Result<u64, String> {
+    walk_segment_records(path, drop)
+}
+
+/// Reads every record of a sealed segment into `on_record`, with the checks
+/// [`read_segment_records`] documents, and returns how many there were.
+fn walk_segment_records(path: &Path, mut on_record: impl FnMut(Payload)) -> Result<u64, String> {
     let mut reader =
         SegmentReader::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let mut out = Vec::new();
+    let mut count = 0u64;
     for (i, rec) in reader.by_ref().enumerate() {
         match rec {
-            Ok(p) => out.push(p),
+            Ok(p) => {
+                on_record(p);
+                count += 1;
+            }
             Err(e) => return Err(format!("{}: record {i}: {e}", path.display())),
         }
     }
@@ -1174,7 +1191,7 @@ fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
     // A clean sentinel is NOT proof the whole segment was read. A zero length
     // prefix IS the end-of-records sentinel, so an interior zeroed prefix — disk
     // damage, a partial overwrite — makes the reader stop early and report a
-    // clean termination. The check above passes, `out` holds only the prefix,
+    // clean termination. The check above passes, `count` covers only the prefix,
     // and the caller then DELETES the file: acked records destroyed, and the
     // dry run reports `skipped_segments: 0` while it happens.
     //
@@ -1189,12 +1206,11 @@ fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
     match weir_wab::verify_sealed_segment(path) {
         Ok(v) => {
             let sealed = v.footer.record_count;
-            if sealed != out.len() as u64 {
+            if sealed != count {
                 return Err(format!(
-                    "{}: footer records {sealed} record(s) but only {} were readable before an \
-                     end-of-records sentinel — damaged segment, left in place for inspection",
+                    "{}: footer records {sealed} record(s) but only {count} were readable before \
+                     an end-of-records sentinel — damaged segment, left in place for inspection",
                     path.display(),
-                    out.len()
                 ));
             }
         }
@@ -1206,7 +1222,7 @@ fn read_segment_records(path: &Path) -> Result<Vec<Payload>, String> {
         }
     }
 
-    Ok(out)
+    Ok(count)
 }
 
 /// What a `dl requeue` dry run would do: how many records are recoverable and
@@ -1223,8 +1239,8 @@ fn dry_run_summary(segs: &[(PathBuf, u64)]) -> DryRunSummary {
     let mut total_records = 0u64;
     let mut unreadable = Vec::new();
     for (p, _sz) in segs {
-        match read_segment_records(p) {
-            Ok(recs) => total_records += recs.len() as u64,
+        match count_segment_records(p) {
+            Ok(n) => total_records += n,
             Err(e) => unreadable.push(e),
         }
     }
