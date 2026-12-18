@@ -2,7 +2,7 @@
 #
 # Brings up MySQL and PostgreSQL with pre-seeded `weir_records` schemas
 # matching the reference schemas in `docs/operations/configuration.md`.
-# Used by `scripts/run-sink-integration-tests.sh` to back the
+# Used by `deploy/run-sink-integration-tests.sh` to back the
 # `--ignored` `*_sink_end_to_end` tests in `tests/system.rs`.
 #
 # Deliberately separate from `deploy/docker/docker-compose.yml` (which is
@@ -16,7 +16,7 @@
 #
 # Healthchecks are configured so the runner script can wait for both
 # services to be ready before exporting the env vars and running the
-# tests — see scripts/run-sink-integration-tests.sh for the wait logic.
+# tests — see deploy/run-sink-integration-tests.sh for the wait logic.
 
 services:
   mysql:
