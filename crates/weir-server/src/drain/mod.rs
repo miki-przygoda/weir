@@ -794,7 +794,7 @@ fn publish_ledger_counts(counts: &ledger::LedgerCounts, metrics: &Metrics) {
 /// The drain runs on a single-threaded runtime; an un-timed `health()` that
 /// hangs would wedge the entire drain — the idle loop would never return to
 /// `recv` (missing shutdown), and the blocked-state poll would never reach its
-/// `channel_closed` check. Mirrors the `commit()` timeout backstop so a
+/// next `wait_slice`. Mirrors the `commit()` timeout backstop so a
 /// misbehaving sink degrades the health gauge instead of stalling delivery.
 fn probe_health<S: Sink>(
     rt: &tokio::runtime::Runtime,
