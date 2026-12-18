@@ -213,7 +213,7 @@ bash deploy/smoke-test.sh
 # actually fuzzing needs a time budget you choose, so that stays manual:
 cargo +nightly fuzz run envelope_parse
 
-# The chaos orchestrator's own unit suite — 466 tests, stdlib only, ~4 s, no
+# The chaos orchestrator's own unit suite — stdlib only, ~4 s, no
 # root and no device-mapper. This is the ORACLE: I1/I2/I3, quiescence, the
 # canary and the report's verdicts are all Python, so a change to any of them
 # should run this before it runs a real episode. It IS in the `harnesses` CI
