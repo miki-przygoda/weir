@@ -1,19 +1,18 @@
 //! System integration tests — exercises the real `weir-server` binary.
 //!
 //! Each test uses [`WeirServer`] (from `weir-testkit`) to spawn the binary,
-//! wait for the socket to be ready, and clean everything up on drop. Tests are
-//! independent: each gets its own temp directory, socket path, WAB dir, and
-//! metrics port so they can run in parallel without interference.
+//! wait for the socket to be ready, and clean everything up on drop. Each test
+//! gets its own temp directory, socket path, WAB dir, and metrics port.
 //!
 //! # Running
 //!
-//! Each test spawns a real OS process with several threads. Running all tests
-//! with maximum parallelism can exhaust OS resources on dev machines. Use a
-//! bounded thread count to keep things stable:
-//!
 //! ```sh
-//! cargo test -p weir-server --test system -- --test-threads=4
+//! cargo test -p weir-server --test system
 //! ```
+//!
+//! The tests run one server at a time whatever `--test-threads` says: every
+//! `WeirServer` holds weir-testkit's `process_lock` for its lifetime (see the
+//! crate docs, "Test isolation"), so more threads only queue on that lock.
 //!
 //! These tests are Unix-only because weir-server only binds Unix sockets.
 
