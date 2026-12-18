@@ -325,8 +325,9 @@ impl Iterator for SegmentReader {
 
         // The CRC covers the STORED bytes, so integrity is established before
         // anything is decompressed — that is what lets recovery and
-        // verify_sealed_segment stay compression-unaware. This is the only
-        // decompression site in the codebase.
+        // verify_sealed_segment stay compression-unaware. Decompression
+        // happens here and in `RecoveryReader`, both after the CRC check and
+        // both capped at MAX_PAYLOAD_HARD_CAP.
         let payload_buf = match self.compression {
             Compression::None => payload_buf,
             Compression::Zstd => {
