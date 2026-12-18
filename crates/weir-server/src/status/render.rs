@@ -137,7 +137,7 @@ impl StatusBoard {
             }),
             channel: (depth != DEPTH_UNPUBLISHED).then(|| ChannelEvidence {
                 depth: depth as u64,
-                capacity: weir_status::CHANNEL_CAPACITY,
+                capacity: crate::wab::DRAIN_CHANNEL_CAPACITY as u64,
                 high_since_unix_ms: opt(self.channel_high_since_ms.load(Ordering::Relaxed)),
             }),
             drain: self.drain.evidence(heartbeat_age, heartbeat_changed, busy),

@@ -410,7 +410,7 @@ fn drain_view(d: &DrainEvidence, channel: Option<&ChannelEvidence>) -> AdminDrai
         pending_segments: d.pending_segments,
         backlog_segments: d.backlog_segments,
         channel_depth: channel.map(|c| c.depth),
-        channel_capacity: CHANNEL_CAPACITY,
+        channel_capacity: channel.map_or(CHANNEL_CAPACITY, |c| c.capacity),
         heartbeat_age_secs: d.heartbeat_age_secs,
         blocked_since_ms: d.blocked_since_unix_ms,
         last_requeue: d.last_requeue.as_ref().map(|r| AdminRequeueView {
