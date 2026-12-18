@@ -198,6 +198,11 @@ bash deploy/run-sink-integration-tests.sh
 # Observability end-to-end: weir + Prometheus + Grafana stack smoke test.
 deploy/monitoring/smoke-test.sh --teardown
 
+# The daemon on its own, end to end: builds weir-server, pushes across both
+# durability tiers, checks /healthz and /metrics, shuts down and checks the
+# WAB on disk. No Docker. RELEASE=1 for a release build.
+bash deploy/smoke-test.sh
+
 # Fuzzing the trust-boundary parsers (needs nightly Rust + cargo-fuzz).
 # Targets live in fuzz/fuzz_targets/ — see docs/testing/fuzzing.md. `fuzz/` is
 # a standalone workspace (see fuzz/Cargo.toml), so it is exempt from the
