@@ -1187,7 +1187,7 @@ impl RequeueService {
 /// restart re-delivers from record 0 and fixes neither. So the counter is
 /// bumped after every sink commit and every [`READ_HEARTBEAT_EVERY`] records
 /// read, and every long operation runs under a [`BusyGuard`] naming what it
-/// is ([`BusyKind`]) and since when. The poll task in `main.rs` reads both
+/// is ([`BusyKind`]) and since when. The status poll task (`status/poll.rs`) reads both
 /// ([`DrainHeartbeat::busy`]) to tell a slow sink call or slow local I/O from
 /// a genuinely wedged thread.
 ///
@@ -1358,7 +1358,7 @@ impl Drop for BusyGuard<'_> {
 /// True when the heartbeat has not moved between two observations.
 ///
 /// A single unchanged pair is not on its own proof of a wedge — see
-/// `main.rs`'s poll task, which requires this to hold for several
+/// the status poll task (`status/poll.rs`), which requires this to hold for several
 /// consecutive polls (and past the drain's own `health_poll_interval`, since
 /// an idle-but-healthy drain only bumps the heartbeat that often) before it
 /// warns. Nor is a long freeze on its own proof of a WEDGE specifically: a
@@ -1374,7 +1374,7 @@ pub(crate) fn drain_appears_stalled(previous: u64, current: u64) -> bool {
 /// corrupt WAB segments preserved by crash recovery (see `wab::recovery`)
 /// because acked records may sit after the corruption.
 ///
-/// Same shape as `dead_letter`'s directory-sizing scan and `main.rs`'s
+/// Same shape as `dead_letter`'s directory-sizing scan and `status/poll.rs`'s
 /// `compute_wab_bytes_on_disk`: walk the directory, sum regular-file sizes,
 /// and read a missing directory as `0` rather than an error. An absent
 /// quarantine dir is the normal, healthy case — nothing has ever been
@@ -10672,7 +10672,7 @@ mod tests {
     /// it — yet with the heartbeat moving only at the loop head, a 10-batch
     /// segment froze it for 20 s, past the 16 s threshold at a 1 s
     /// `health_poll_interval`, and the operator was told to restart. Observed
-    /// here as `main.rs`'s poll task observes it, at 50 ms instead of 5 s:
+    /// here as the status poll task observes it, at 50 ms instead of 5 s:
     /// against the production thresholds nothing is ever reported, and against
     /// thresholds scaled below one commit the freeze is reported as what it is,
     /// a slow sink call.

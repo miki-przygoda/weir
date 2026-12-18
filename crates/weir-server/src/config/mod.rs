@@ -514,7 +514,7 @@ pub struct Config {
     pub drain_shutdown_budget_secs: u64,
     pub connection_read_timeout_secs: u64,
     pub sink_type: SinkType,
-    // These fields are read by the non-noop sink arms in main.rs (http / mysql /
+    // These fields are read by the non-noop sink arms in sink/select.rs (http / mysql /
     // postgres / clickhouse — see require_sink_url's four-feature gate). When NONE
     // of those features is enabled they are dead code; the allow keeps
     // `cargo clippy -- -D warnings` clean on a noop-only / no-default-features
