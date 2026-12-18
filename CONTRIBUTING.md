@@ -191,8 +191,9 @@ cargo test -p weir-server --test load_batch --release -- --nocapture
 cargo test -p weir-server --test research --release -- --ignored --nocapture \
   --test-threads=1 <test_name>
 
-# SQL sink end-to-end tests against real MySQL + Postgres (brings up and tears
-# down a docker-compose stack; needs ports 33306 / 55432 free).
+# Sink end-to-end tests against real MySQL, Postgres, ClickHouse and MinIO (S3)
+# (brings up and tears down a docker-compose stack; needs ports 33306, 55432,
+# 18123 and 19000 free).
 bash deploy/run-sink-integration-tests.sh
 
 # Observability end-to-end: weir + Prometheus + Grafana stack smoke test.

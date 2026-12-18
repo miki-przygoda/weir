@@ -54,7 +54,7 @@ fi
 
 # ── Bring up the stack ────────────────────────────────────────────────────────
 
-info "starting MySQL + Postgres via $COMPOSE_FILE"
+info "starting MySQL, Postgres, ClickHouse and MinIO via $COMPOSE_FILE"
 $COMPOSE up -d
 
 # Tear down on any exit (including failures) so the runner is safe to
