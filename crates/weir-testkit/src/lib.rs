@@ -24,8 +24,8 @@
 //! one thread effectively.
 
 mod harness;
-mod recording_sink;
 pub mod metrics;
+mod recording_sink;
 pub mod tls;
 mod util;
 

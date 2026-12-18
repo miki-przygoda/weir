@@ -8,7 +8,10 @@ use std::str::FromStr;
 /// `foo_bar` or `foo{…}`.
 pub fn series_sample<T: FromStr>(body: &str, series: &str) -> Option<T> {
     body.lines()
-        .find(|l| l.strip_prefix(series).is_some_and(|rest| rest.starts_with(' ')))
+        .find(|l| {
+            l.strip_prefix(series)
+                .is_some_and(|rest| rest.starts_with(' '))
+        })
         .and_then(|l| l.split_whitespace().next_back())
         .and_then(|v| v.parse().ok())
 }
@@ -19,11 +22,13 @@ pub fn series_sample<T: FromStr>(body: &str, series: &str) -> Option<T> {
 /// callers use to pick a series by a leading label (`name{tier="durable"`).
 /// Prefer [`series_sample`] for a full series name.
 pub fn prefixed_sample<T: FromStr>(body: &str, prefix: &str) -> Option<T> {
-    body.lines().filter(|l| l.starts_with(prefix)).find_map(|l| {
-        l.split_whitespace()
-            .next_back()
-            .and_then(|v| v.parse().ok())
-    })
+    body.lines()
+        .filter(|l| l.starts_with(prefix))
+        .find_map(|l| {
+            l.split_whitespace()
+                .next_back()
+                .and_then(|v| v.parse().ok())
+        })
 }
 
 #[cfg(test)]
@@ -50,7 +55,10 @@ mod tests {
         assert_eq!(prefixed_sample::<u64>(BODY, "foo"), Some(7));
         assert_eq!(prefixed_sample::<u64>(BODY, "h_sum"), Some(4));
         assert_eq!(prefixed_sample::<f64>(BODY, "h_sum"), Some(20.0));
-        assert_eq!(prefixed_sample::<u64>(BODY, "tier{tier=\"durable\""), Some(5));
+        assert_eq!(
+            prefixed_sample::<u64>(BODY, "tier{tier=\"durable\""),
+            Some(5)
+        );
         assert_eq!(prefixed_sample::<u64>(BODY, "# HELP"), None);
     }
 }
