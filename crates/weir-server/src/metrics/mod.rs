@@ -18,6 +18,7 @@ use prometheus_client::{
     metrics::{counter::Counter, family::Family, gauge::Gauge, histogram::Histogram},
     registry::Registry,
 };
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 
 // ── Label types ───────────────────────────────────────────────────────────────
@@ -583,6 +584,12 @@ pub(crate) struct Metrics {
     // ── Socket / wire layer ───────────────────────────────────────────────────
     pub records_accepted: Family<TierLabel, Counter<u64, AtomicU64>>,
     pub records_ack: Family<TierLabel, Counter<u64, AtomicU64>>,
+    /// Per-tier handles into `records_accepted` / `records_ack`, resolved on
+    /// first use so the ingest path skips the family's lock and label hash on
+    /// every record. Lazy, so a tier's series still appears only once a
+    /// record of that tier is counted.
+    tier_accepted: [OnceLock<Counter<u64, AtomicU64>>; 2],
+    tier_ack: [OnceLock<Counter<u64, AtomicU64>>; 2],
     pub records_nack: Family<NackLabel, Counter<u64, AtomicU64>>,
     pub accept_latency: Histogram,
     /// Counts connections dropped because the handler sat in `read_exact`
@@ -1564,6 +1571,8 @@ impl Metrics {
         let metrics = Self {
             records_accepted,
             records_ack,
+            tier_accepted: Default::default(),
+            tier_ack: Default::default(),
             records_nack,
             accept_latency,
             connection_idle_timeout,
@@ -1830,6 +1839,32 @@ impl Metrics {
 }
 
 impl Metrics {
+    /// `records_accepted{tier}`, without a family lookup after the first call.
+    pub(crate) fn records_accepted_for(&self, tier: &TierValue) -> &Counter<u64, AtomicU64> {
+        Self::tier_counter(&self.tier_accepted, &self.records_accepted, tier)
+    }
+
+    /// `records_ack{tier}`, without a family lookup after the first call.
+    pub(crate) fn records_ack_for(&self, tier: &TierValue) -> &Counter<u64, AtomicU64> {
+        Self::tier_counter(&self.tier_ack, &self.records_ack, tier)
+    }
+
+    fn tier_counter<'a>(
+        cells: &'a [OnceLock<Counter<u64, AtomicU64>>; 2],
+        family: &Family<TierLabel, Counter<u64, AtomicU64>>,
+        tier: &TierValue,
+    ) -> &'a Counter<u64, AtomicU64> {
+        let i = match tier {
+            TierValue::durable => 0,
+            TierValue::buffered => 1,
+        };
+        cells[i].get_or_init(|| {
+            family
+                .get_or_create(&TierLabel { tier: tier.clone() })
+                .clone()
+        })
+    }
+
     /// Pre-creates the per-shard and per-worker series (spec §9.2 rule 6:
     /// after startup, `get_or_create` only ever takes the read lock).
     pub(crate) fn init_topology(&self, shard_count: usize, worker_count: usize) {
@@ -1923,6 +1958,27 @@ mod tests {
         let mut buf = String::new();
         encode(&mut buf, registry).expect("encode failed");
         buf
+    }
+
+    #[test]
+    fn tier_counter_handles_share_the_family_series_and_appear_on_first_use() {
+        let (m, reg) = Metrics::new();
+        assert!(!encode_to_string(&reg).contains("weir_records_accepted_total{"));
+        m.records_accepted_for(&TierValue::durable).inc_by(3);
+        m.records_accepted_for(&TierValue::durable).inc();
+        m.records_ack_for(&TierValue::buffered).inc_by(2);
+        let durable = TierLabel {
+            tier: TierValue::durable,
+        };
+        let buffered = TierLabel {
+            tier: TierValue::buffered,
+        };
+        assert_eq!(m.records_accepted.get_or_create(&durable).get(), 4);
+        assert_eq!(m.records_ack.get_or_create(&buffered).get(), 2);
+        let out = encode_to_string(&reg);
+        assert!(out.contains("weir_records_accepted_total{tier=\"durable\"} 4"));
+        assert!(out.contains("weir_records_ack_total{tier=\"buffered\"} 2"));
+        assert!(!out.contains("weir_records_accepted_total{tier=\"buffered\"}"));
     }
 
     #[test]

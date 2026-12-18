@@ -22,7 +22,7 @@ use weir_sink_sdk::RecordId;
 use crate::{
     metrics::{
         Metrics, NackInternalCause, NackInternalLabel, NackLabel, NackReason as MetricNack,
-        TierLabel, TierValue,
+        TierValue,
     },
     models::{AckOutcome, WorkUnit},
     queue::QueueSender,
@@ -417,10 +417,7 @@ where
                     continue;
                 }
 
-                metrics
-                    .records_accepted
-                    .get_or_create(&TierLabel { tier: tv.clone() })
-                    .inc();
+                metrics.records_accepted_for(&tv).inc();
                 handle_push(
                     stream.get_mut(),
                     queue_tx.clone(),
@@ -535,8 +532,7 @@ where
                 // mixing per-batch accepted with per-record ack makes the
                 // documented `accepted - ack` in-flight gap go negative.
                 metrics
-                    .records_accepted
-                    .get_or_create(&TierLabel { tier: tv.clone() })
+                    .records_accepted_for(&tv)
                     .inc_by(records.len() as u64);
 
                 handle_push_batch(
@@ -674,10 +670,7 @@ where
 
     match tokio::time::timeout(ack_timeout, ack_rx).await {
         Ok(Ok(outcome)) if outcome.durable => {
-            metrics
-                .records_ack
-                .get_or_create(&TierLabel { tier: tv.clone() })
-                .inc();
+            metrics.records_ack_for(&tv).inc();
             let Some(payload) = tracked_payload else {
                 return send_ack(stream, write_timeout).await;
             };
@@ -898,10 +891,7 @@ where
 
     let nacked = n as u64 - acked;
     if acked > 0 {
-        metrics
-            .records_ack
-            .get_or_create(&TierLabel { tier: tv.clone() })
-            .inc_by(acked);
+        metrics.records_ack_for(&tv).inc_by(acked);
     }
     if nacked > 0 {
         metrics
@@ -1919,7 +1909,7 @@ mod tests {
         assert_eq!(
             metrics
                 .records_accepted
-                .get_or_create(&TierLabel {
+                .get_or_create(&crate::metrics::TierLabel {
                     tier: TierValue::durable
                 })
                 .get(),
