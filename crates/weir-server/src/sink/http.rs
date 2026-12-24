@@ -287,26 +287,11 @@ impl HttpSink {
         // redirector. Reported with the Location's origin so the operator can
         // repoint it.
         if status.is_redirection() {
-            // Only `scheme://host[:port]` of the Location is printed: an
-            // http-to-https upgrade echoes the configured path and query, which
-            // can carry the webhook secret (security-r4-01). A relative Location
-            // is resolved against the request URL first.
-            let location = match resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-            {
-                Some(raw) => resp.url().join(raw).map_or_else(
-                    |_| "<unparseable>".to_string(),
-                    |u| crate::status::config_view::url_origin(u.as_str()),
-                ),
-                None => "<no Location header>".to_string(),
-            };
-            // Downstream-controlled and interpolated into the log line and the
-            // dead-letter reason: sanitize + bound it like the body excerpt below
-            // (S29 log-forging defense), as defense in depth.
-            let location = crate::sink::text::sanitize_log_excerpt(
-                &location.chars().take(256).collect::<String>(),
+            // Only `scheme://host[:port]` of the Location is printed, sanitised
+            // and bounded: see `redirect_location_excerpt` (security-r4-01, S29).
+            let location = crate::sink::http_common::redirect_location_excerpt(
+                resp.url(),
+                resp.headers().get(reqwest::header::LOCATION),
             );
             return Err(HttpSinkError::PermanentStatus {
                 status,
@@ -317,7 +302,7 @@ impl HttpSink {
             });
         }
 
-        if classify_status_transient(status) {
+        if crate::sink::http_common::status_is_transient(status) {
             // Honour Retry-After if present. Delay-seconds form only — the
             // HTTP-date form is rare in practice and adding a date parser
             // would inflate the dep tree.
@@ -419,17 +404,6 @@ fn parse_retry_after_seconds(value: &str) -> Option<Duration> {
 /// dead-letters these instead of corrupting the batch.
 fn record_is_unframable(record: &Payload) -> bool {
     record.as_ref().iter().any(|&b| b == b'\n' || b == b'\r')
-}
-
-/// Returns true if the HTTP status code should be classified as transient
-/// (the drain should retry) vs permanent (dead-letter).
-fn classify_status_transient(status: StatusCode) -> bool {
-    // 408 Request Timeout: server-side hint to retry.
-    // 429 Too Many Requests: explicit rate-limit; absolutely retry.
-    // 5xx: server errors are always transient from the client's POV.
-    status == StatusCode::REQUEST_TIMEOUT
-        || status == StatusCode::TOO_MANY_REQUESTS
-        || status.is_server_error()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -2130,24 +2104,6 @@ mod tests {
             .unwrap_err();
         assert!(err.is_transient());
         assert_eq!(err.retry_after(), None);
-    }
-
-    #[tokio::test]
-    async fn classify_status_transient_table() {
-        // Spot-check the classifier directly.
-        assert!(classify_status_transient(StatusCode::REQUEST_TIMEOUT));
-        assert!(classify_status_transient(StatusCode::TOO_MANY_REQUESTS));
-        assert!(classify_status_transient(StatusCode::INTERNAL_SERVER_ERROR));
-        assert!(classify_status_transient(StatusCode::BAD_GATEWAY));
-        assert!(classify_status_transient(StatusCode::SERVICE_UNAVAILABLE));
-        assert!(classify_status_transient(StatusCode::GATEWAY_TIMEOUT));
-
-        assert!(!classify_status_transient(StatusCode::BAD_REQUEST));
-        assert!(!classify_status_transient(StatusCode::UNAUTHORIZED));
-        assert!(!classify_status_transient(StatusCode::FORBIDDEN));
-        assert!(!classify_status_transient(StatusCode::NOT_FOUND));
-        assert!(!classify_status_transient(StatusCode::CONFLICT));
-        assert!(!classify_status_transient(StatusCode::PAYLOAD_TOO_LARGE));
     }
 
     #[tokio::test]

@@ -23,6 +23,8 @@ mod batch_key;
 pub mod clickhouse;
 #[cfg(feature = "http-sink")]
 pub mod http;
+#[cfg(any(feature = "http-sink", feature = "clickhouse-sink"))]
+pub(crate) mod http_common;
 #[cfg(feature = "mysql-sink")]
 pub mod mysql;
 pub mod noop;

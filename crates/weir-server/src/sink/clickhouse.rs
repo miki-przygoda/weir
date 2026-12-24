@@ -208,18 +208,6 @@ impl ClickHouseSink {
     }
 }
 
-/// Whether an HTTP status from ClickHouse is transient (retry the segment) vs
-/// permanent (dead-letter). 5xx, 408 (Request Timeout), and 429 (Too Many
-/// Requests) are back-pressure: ClickHouse returns 429 under
-/// `max_concurrent_queries` and a fronting proxy/LB commonly returns 429/503, so
-/// the drain must retry rather than dead-letter live data (matches the HTTP
-/// sink). Other 4xx (bad query, auth, unknown table/column) are permanent.
-fn status_is_transient(status: reqwest::StatusCode) -> bool {
-    status.is_server_error()
-        || status == reqwest::StatusCode::REQUEST_TIMEOUT
-        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
-}
-
 /// Percent-decodes a URL userinfo component (RFC 3986 `%XX`). Invalid escapes
 /// are left verbatim. ClickHouse — like the SQL sink drivers — expects the
 /// DECODED credential, so a percent-encoded password (`p%40ss`) must
@@ -333,26 +321,11 @@ impl Sink for ClickHouseSink {
             // Only `scheme://host[:port]` of the Location is reported, as in the
             // HTTP sink: a redirector may echo the request's `?password=` query
             // auth or a `user:pass@` userinfo, and a denylist of query keys would
-            // miss one it doesn't name (second:security-01). A relative Location
-            // is resolved against the request URL first.
-            let location = match resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-            {
-                Some(raw) => resp.url().join(raw).map_or_else(
-                    |_| "<unparseable>".to_string(),
-                    |u| crate::status::config_view::url_origin(u.as_str()),
-                ),
-                None => "<no Location header>".to_string(),
-            };
-            // The Location header is downstream-controlled and is logged / stored
-            // in the dead-letter reason, so sanitize + bound it the same way as the
-            // permanent-body detail below (S29 log-forging defense). reqwest already
-            // rejects CR/LF in header values, so this is defense in depth plus
-            // capping an otherwise-unbounded header value.
-            let location = crate::sink::text::sanitize_log_excerpt(
-                &location.chars().take(500).collect::<String>(),
+            // miss one it doesn't name (second:security-01). Sanitised and
+            // bounded the same way: see `redirect_location_excerpt`.
+            let location = crate::sink::http_common::redirect_location_excerpt(
+                resp.url(),
+                resp.headers().get(reqwest::header::LOCATION),
             );
             Err(sql_common::SqlSinkError::permanent(
                 "clickhouse",
@@ -361,7 +334,7 @@ impl Sink for ClickHouseSink {
                      directly at the ClickHouse HTTP endpoint (redirects are not followed)"
                 ),
             ))
-        } else if status_is_transient(status) {
+        } else if crate::sink::http_common::status_is_transient(status) {
             Err(sql_common::SqlSinkError::transient(
                 "clickhouse",
                 format!("http {status}"),
@@ -559,21 +532,6 @@ mod tests {
         let (base, creds) = split_credentials("http://host:8123");
         assert_eq!(base, "http://host:8123");
         assert_eq!(creds, None);
-    }
-
-    #[test]
-    fn status_classification_treats_backpressure_as_transient() {
-        use reqwest::StatusCode;
-        // Back-pressure / transient — retry, never dead-letter.
-        assert!(status_is_transient(StatusCode::TOO_MANY_REQUESTS)); // 429
-        assert!(status_is_transient(StatusCode::REQUEST_TIMEOUT)); // 408
-        assert!(status_is_transient(StatusCode::INTERNAL_SERVER_ERROR)); // 500
-        assert!(status_is_transient(StatusCode::SERVICE_UNAVAILABLE)); // 503
-        // Permanent — dead-letter.
-        assert!(!status_is_transient(StatusCode::BAD_REQUEST)); // 400
-        assert!(!status_is_transient(StatusCode::UNAUTHORIZED)); // 401
-        assert!(!status_is_transient(StatusCode::NOT_FOUND)); // 404
-        assert!(!status_is_transient(StatusCode::CONFLICT)); // 409
     }
 
     #[test]
