@@ -23,8 +23,9 @@ pub(super) fn read() -> Result<PartialConfig, ConfigError> {
         livez_checks: env_string("WEIR_LIVEZ_CHECKS")?,
         peer_uid_check: env_bool("WEIR_PEER_UID_CHECK")?,
         admin_socket_enabled: env_bool("WEIR_ADMIN_SOCKET_ENABLED")?,
-        // One constant with weir-ctl (spec §11 "one env var for both binaries").
-        admin_socket_path: env_path(weir_status::admin::ENV_SOCKET_PATH)?,
+        // Spelled out because tests/docs_drift.rs reads this file for it; the
+        // test below pins it to weir-ctl's constant (spec §11, audit #26).
+        admin_socket_path: env_path("WEIR_ADMIN_SOCKET_PATH")?,
         shutdown_timeout_secs: env_parse("WEIR_SHUTDOWN_TIMEOUT_SECS")?,
         drain_shutdown_budget_secs: env_parse("WEIR_DRAIN_SHUTDOWN_BUDGET_SECS")?,
         connection_read_timeout_secs: env_parse("WEIR_CONNECTION_READ_TIMEOUT_SECS")?,
@@ -134,6 +135,20 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit #26: the daemon and weir-ctl read the admin socket path from one
+    /// env var (spec §11). weir-ctl takes `weir_status::admin::ENV_SOCKET_PATH`;
+    /// the daemon's spelling above must be that constant, so a rename on
+    /// either side fails here instead of leaving them reading different vars.
+    #[test]
+    fn the_admin_socket_env_var_is_weir_ctls() {
+        let src = include_str!("env.rs");
+        let read = format!("env_path(\"{}\")", weir_status::admin::ENV_SOCKET_PATH);
+        assert!(
+            src.contains(&format!("admin_socket_path: {read}?")),
+            "config/env.rs must read the admin socket path as {read}"
+        );
+    }
 
     /// Coverage gap (T15 / F57): env bools go through the lenient parse_bool
     /// (1/0, yes/no, on/off, case-insensitive), not bool::from_str; an
