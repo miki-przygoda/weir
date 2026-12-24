@@ -284,8 +284,38 @@ Versioning.
 The `release.yml` GitHub Actions workflow builds and attaches `weir-server`
 binaries for `x86_64-linux`, `aarch64-linux`, `x86_64-macos` and
 `aarch64-macos` to each version tag's
-[GitHub Release](https://github.com/miki-przygoda/weir/releases). Download the
-archive for your platform, or use the from-source or container paths above.
+[GitHub Release](https://github.com/miki-przygoda/weir/releases). Each one is
+a single bare binary, `weir-server-<target>`, not an archive: download the
+binary for your platform, or use the from-source or container paths above.
+
+### Checking a download
+
+Each release after 4.2.0 also carries a `SHA256SUMS` file and a signed build
+provenance attestation for every binary. Check both before running one:
+
+```bash
+# Set the release tag and your target.
+V=vX.Y.Z T=x86_64-unknown-linux-gnu
+curl -fLO https://github.com/miki-przygoda/weir/releases/download/$V/weir-server-$T
+curl -fLO https://github.com/miki-przygoda/weir/releases/download/$V/SHA256SUMS
+
+# 1. The file is the one the release lists (catches a corrupted or swapped
+#    download; macOS: `shasum -a 256 -c --ignore-missing SHA256SUMS`).
+sha256sum -c --ignore-missing SHA256SUMS
+
+# 2. The binary was built by this repository's release workflow from the
+#    tagged commit (needs the GitHub CLI, 2.49 or later).
+gh attestation verify weir-server-$T --repo miki-przygoda/weir
+
+chmod +x weir-server-$T
+```
+
+The two checks answer different questions. `SHA256SUMS` sits on the same
+release page as the binaries, so it proves the download is intact, not who
+built it. The attestation is signed through Sigstore with the release
+workflow's GitHub identity, so it proves the binary came out of
+`.github/workflows/release.yml` in `miki-przygoda/weir` at the tag, which a
+swapped release asset cannot fake. Releases up to and including 4.2.0 have neither.
 
 > **`x86_64-windows` was removed in 2.0.5.** Releases up to and including
 > v2.0.4 carried a `weir-server.exe`. It was a non-functional stub — no
