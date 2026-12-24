@@ -305,8 +305,9 @@ impl HttpSink {
             // Downstream-controlled and interpolated into the log line and the
             // dead-letter reason: sanitize + bound it like the body excerpt below
             // (S29 log-forging defense), as defense in depth.
-            let location =
-                crate::sink::sanitize_log_excerpt(&location.chars().take(256).collect::<String>());
+            let location = crate::sink::text::sanitize_log_excerpt(
+                &location.chars().take(256).collect::<String>(),
+            );
             return Err(HttpSinkError::PermanentStatus {
                 status,
                 body_excerpt: format!(
@@ -349,7 +350,7 @@ impl HttpSink {
         let bytes = crate::sink::read_body_capped(resp, crate::sink::RESPONSE_BODY_CAP).await;
         let body = redact_sink_url_echo(&String::from_utf8_lossy(&bytes), &self.config.url);
         let body_excerpt =
-            crate::sink::sanitize_log_excerpt(&body.chars().take(256).collect::<String>());
+            crate::sink::text::sanitize_log_excerpt(&body.chars().take(256).collect::<String>());
         Err(HttpSinkError::PermanentStatus {
             status,
             body_excerpt,

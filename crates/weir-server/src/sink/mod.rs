@@ -31,6 +31,7 @@ pub mod postgres;
 pub(crate) mod select;
 #[cfg(feature = "_sql-sink")]
 mod sql_common;
+pub(crate) mod text;
 
 pub use weir_sink_sdk::{CommitResult, Sink, SinkBatch, SinkError, SinkHealth};
 
@@ -126,20 +127,6 @@ fn is_credential_query_key(key: &str) -> bool {
         "signature",
     ];
     CREDENTIAL_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
-}
-
-/// Replaces ASCII/Unicode control characters with `.` for safe logging.
-///
-/// Downstream sink response bodies are interpolated into log lines and
-/// dead-letter reason strings. Without this, a hostile or compromised endpoint
-/// could embed newlines (forging extra log records) or terminal escape sequences
-/// in its body and have the daemon emit them verbatim (S29). Only the HTTP and
-/// ClickHouse sinks read a response body, so it is compiled only for those.
-#[cfg(any(feature = "http-sink", feature = "clickhouse-sink"))]
-pub(crate) fn sanitize_log_excerpt(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '.' } else { c })
-        .collect()
 }
 
 /// Upper bound on how many response-body bytes a sink will buffer. Success bodies
@@ -300,16 +287,5 @@ mod tests {
             16,
             "read_body_capped must stop at the cap, not buffer the whole 1000-byte body"
         );
-    }
-
-    #[cfg(any(feature = "http-sink", feature = "clickhouse-sink"))]
-    #[test]
-    fn sanitize_log_excerpt_strips_control_chars() {
-        assert_eq!(
-            sanitize_log_excerpt("ok\n2026 INFO forged log line\r\x1b[31m"),
-            "ok.2026 INFO forged log line..[31m"
-        );
-        // Normal text and non-control Unicode pass through untouched.
-        assert_eq!(sanitize_log_excerpt("plain café"), "plain café");
     }
 }

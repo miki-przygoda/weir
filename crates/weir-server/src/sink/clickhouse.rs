@@ -351,8 +351,9 @@ impl Sink for ClickHouseSink {
             // permanent-body detail below (S29 log-forging defense). reqwest already
             // rejects CR/LF in header values, so this is defense in depth plus
             // capping an otherwise-unbounded header value.
-            let location =
-                crate::sink::sanitize_log_excerpt(&location.chars().take(500).collect::<String>());
+            let location = crate::sink::text::sanitize_log_excerpt(
+                &location.chars().take(500).collect::<String>(),
+            );
             Err(sql_common::SqlSinkError::permanent(
                 "clickhouse",
                 format!(
@@ -373,7 +374,7 @@ impl Sink for ClickHouseSink {
             let bytes = crate::sink::read_body_capped(resp, crate::sink::RESPONSE_BODY_CAP).await;
             let raw = String::from_utf8_lossy(&bytes);
             let detail: String =
-                crate::sink::sanitize_log_excerpt(&raw.chars().take(500).collect::<String>());
+                crate::sink::text::sanitize_log_excerpt(&raw.chars().take(500).collect::<String>());
             Err(sql_common::SqlSinkError::permanent(
                 "clickhouse",
                 format!("http {status}: {detail}"),
