@@ -741,10 +741,10 @@ journald regardless of that:
 Its exit codes distinguish the failure mode for that job: `0` every segment
 verified, `1` at least one segment's chain diverged from what was recomputed,
 or its recorded link to its predecessor did not match reality (tampering, or
-corruption past what CRC32 catches), `2` at least one segment could not even
-be checked (missing/unreadable segment, undecodable sidecar). Script the
-cron job to alert differently on `1` than on `2` — treat `2` as "unknown,"
-not "clean." And watch `weir_attest_missing_sidecar` (below) alongside the
+corruption past what CRC32 catches), `2` at least one segment is corrupt
+(see *Corrupt* below) or could not even be checked (missing/unreadable
+segment, undecodable sidecar). Script the cron job to alert differently on
+`1` than on `2` — treat `2` as "unknown," not "clean." And watch `weir_attest_missing_sidecar` (below) alongside the
 exit code: a nonzero, non-falling value there over time means `seal` isn't
 running or isn't keeping up — the one failure mode the three-outcome exit
 code above cannot surface, because `verify` against a WAB directory nobody
@@ -775,9 +775,28 @@ evidence* above for what that line is and is not), then run
 `weir-ctl attest verify --wab-dir <dir>` to see which segment diverged, or
 which segment boundary's link broke. Exit codes distinguish the failure
 mode: `0` every segment verified with no broken links, `1` at least one
-segment diverged or one link broke (tampered), `2` at least one segment
-could not even be checked (unreadable segment or undecodable sidecar) —
-treat `2` as "unknown," not "clean."
+segment diverged or one link broke (tampered), `2` at least one segment is
+corrupt or could not even be checked (unreadable segment or undecodable
+sidecar) — treat `2` as "unknown," not "clean."
+
+| `verify` reports | Meaning | Exit |
+|---|---|---|
+| `DIVERGED` | The segment is a well-formed sealed segment, but its records no longer chain to its sidecar's head: content changed or records were removed. Tampering. | `1` |
+| `BROKEN_LINK` | A segment's recorded `prev_head` does not match the predecessor on disk: a whole segment was deleted or substituted. Tampering. | `1` |
+| `CORRUPT` | The file is not the sealed segment `seal` chained: no sentinel or footer, a whole-file CRC mismatch, bytes after the footer, a footer that disagrees with the records, or a footer seal time that no longer matches the sidecar's. The `reason=` names which. | `2` |
+| `ERROR` | The segment could not be checked at all (I/O failure, undecodable sidecar). | `2` |
+
+**Corrupt.** Checked before the chain, so a corrupt segment is never also
+reported as diverged. Its records may still chain to the sidecar's head: the
+chain covers record contents, not the file's structure or its seal time, and
+the CRC32 that does cover the structure is not a defence against someone who
+can rewrite the file. So treat `CORRUPT` like `DIVERGED` until shown
+otherwise: do **not** delete or repair the segment, copy it and its
+`.attest` sidecar off the host, and compare its seal time and size against
+what `seal` printed off-host. A disk or filesystem fault (check the kernel
+log and SMART) explains a `CRC mismatch`; `extra bytes after the footer` or
+a changed `sealed_at` on a healthy disk points at someone writing to the WAB
+directory.
 
 ---
 
@@ -1286,7 +1305,7 @@ New in 4.1.0 (Foundations). The conditions behind `weir_condition_active` get th
 | Metric | Type | Meaning |
 |---|---|---|
 | `weir_attest_segments` | gauge | Sealed segments examined by the last `weir-ctl attest verify` run. |
-| `weir_attest_verify_failures` | gauge | Segments that diverged, or whose recorded link to their predecessor did not match reality (a broken link — see above), or that could not be verified in the last run. **Must be 0** — a firing alert here is an integrity incident, not a durability one. See [`WeirAttestVerifyFailed`](#weirattestverifyfailed). |
+| `weir_attest_verify_failures` | gauge | Segments that diverged, or whose recorded link to their predecessor did not match reality (a broken link — see above), or that were corrupt, or that could not be verified in the last run. **Must be 0** — a firing alert here is an integrity incident, not a durability one. See [`WeirAttestVerifyFailed`](#weirattestverifyfailed). |
 | `weir_attest_chain_origins` | gauge | Segments observed with no chain predecessor in the last run — the first segment of a shard, the oldest to survive **retention** (`confirm_and_delete` reclaims drained sealed segments continuously, so this is the steady-state case, not a rare one), one whose predecessor was quarantined, or one whose sidecar declares itself an origin. **Never counted as a failure.** Verify cannot tell a reclaimed predecessor from a deleted one — after either, the predecessor is simply gone — so an origin is not evidence of tampering and an *unexpected* origin is; only your own record of a shard's history distinguishes them. Alert on this **changing unexpectedly** (a jump with no reclamation or quarantine behind it), not on it being nonzero. |
 | `weir_attest_missing_sidecar` | gauge | Sealed segments with no `.attest` sidecar in the last run — `seal` has never chained them. **Not** counted in `weir_attest_verify_failures` (a missing sidecar is not tampering by itself — and since the *next* segment's `prev_head` commits to this one's content, verify recomputes the head of a sidecar-less segment and still checks that link, so deleting a sidecar to hide an edit breaks the chain rather than erasing it) — but a nonzero, non-falling value here over time means `seal` isn't running or isn't keeping up, which the other three metrics cannot tell you: a WAB directory nobody has ever sealed reports `verify_failures 0` forever. |
 

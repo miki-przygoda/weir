@@ -324,20 +324,57 @@ struct BrokenLinkEntry {
     actual: String,
 }
 
+/// One [`Verdict::Corrupt`] in `verify`'s report: the file is not the sealed
+/// segment `seal` chained (broken structure, bytes after the footer, a changed
+/// seal time). Kept apart from [`DivergedEntry`] because corruption and
+/// tampering have different runbooks.
+struct CorruptEntry {
+    segment: String,
+    reason: String,
+}
+
+/// Everything one `attest verify` run found, in the categories its report and
+/// exit code distinguish.
+#[derive(Default)]
+struct VerifyRun {
+    segments_total: u64,
+    verified: u64,
+    chain_origins: u64,
+    diverged: Vec<DivergedEntry>,
+    broken_links: Vec<BrokenLinkEntry>,
+    missing_sidecar: Vec<String>,
+    corrupt: Vec<CorruptEntry>,
+    errors: Vec<String>,
+}
+
+impl VerifyRun {
+    /// What pushes the exit code off 0. `MissingSidecar` is deliberately
+    /// excluded (see [`cmd_attest_verify`]).
+    fn failures(&self) -> u64 {
+        self.diverged.len() as u64
+            + self.broken_links.len() as u64
+            + self.corrupt.len() as u64
+            + self.errors.len() as u64
+    }
+
+    fn exit_code(&self) -> ExitCode {
+        if !self.errors.is_empty() || !self.corrupt.is_empty() {
+            ExitCode::from(2)
+        } else if !self.diverged.is_empty() || !self.broken_links.is_empty() {
+            ExitCode::from(1)
+        } else {
+            ExitCode::SUCCESS
+        }
+    }
+}
+
 /// The machine-readable form of `attest verify`'s report. Always the same
 /// shape regardless of outcome — a consumer parses one schema whether the run
 /// was clean, found tampering, or hit an unreadable segment; the exit code,
 /// not the JSON shape, is what changes.
-fn verify_report_json(
-    wab_dir: &Path,
-    segments_total: u64,
-    verified: u64,
-    diverged: &[DivergedEntry],
-    broken_links: &[BrokenLinkEntry],
-    missing_sidecar: &[String],
-    errors: &[String],
-) -> serde_json::Value {
-    let diverged_json: Vec<serde_json::Value> = diverged
+fn verify_report_json(wab_dir: &Path, run: &VerifyRun) -> serde_json::Value {
+    let diverged_json: Vec<serde_json::Value> = run
+        .diverged
         .iter()
         .map(|d| {
             serde_json::json!({
@@ -348,7 +385,8 @@ fn verify_report_json(
             })
         })
         .collect();
-    let broken_links_json: Vec<serde_json::Value> = broken_links
+    let broken_links_json: Vec<serde_json::Value> = run
+        .broken_links
         .iter()
         .map(|b| {
             serde_json::json!({
@@ -358,20 +396,26 @@ fn verify_report_json(
             })
         })
         .collect();
+    let corrupt_json: Vec<serde_json::Value> = run
+        .corrupt
+        .iter()
+        .map(|c| serde_json::json!({ "segment": c.segment, "reason": c.reason }))
+        .collect();
     serde_json::json!({
         "wab_dir": wab_dir.display().to_string(),
-        "segments_total": segments_total,
-        "verified": verified,
+        "segments_total": run.segments_total,
+        "verified": run.verified,
         "diverged": diverged_json,
         "broken_links": broken_links_json,
-        "missing_sidecar": missing_sidecar,
-        "errors": errors,
+        "missing_sidecar": run.missing_sidecar,
+        "corrupt": corrupt_json,
+        "errors": run.errors,
     })
 }
 
 /// The human-readable form of `attest verify`'s report: one line per problem
-/// (a diverged segment, a broken inter-segment link, a missing sidecar, an
-/// unreadable segment), then a summary line with the totals a cron job's log
+/// (a diverged segment, a broken inter-segment link, a corrupt segment, a
+/// missing sidecar, an unreadable segment), then a summary line with the totals a cron job's log
 /// would want.
 ///
 /// When `segments_total` is `0` and nothing went wrong enumerating the WAB
@@ -386,23 +430,15 @@ fn verify_report_json(
 ///
 /// Built as a `String` (rather than printing directly) so the exact wording
 /// is unit-testable without capturing stdout.
-fn verify_report_text(
-    wab_dir: &Path,
-    segments_total: u64,
-    verified: u64,
-    diverged: &[DivergedEntry],
-    broken_links: &[BrokenLinkEntry],
-    missing_sidecar: &[String],
-    errors: &[String],
-) -> String {
-    if segments_total == 0 && errors.is_empty() {
+fn verify_report_text(wab_dir: &Path, run: &VerifyRun) -> String {
+    if run.segments_total == 0 && run.errors.is_empty() {
         return format!(
             "no sealed segments found under {} — nothing to verify\n",
             wab_dir.display()
         );
     }
     let mut out = String::new();
-    for d in diverged {
+    for d in &run.diverged {
         let at = d
             .at_record
             .map(|n| n.to_string())
@@ -412,25 +448,31 @@ fn verify_report_text(
             d.segment, d.expected, d.actual
         ));
     }
-    for b in broken_links {
+    for b in &run.broken_links {
         out.push_str(&format!(
             "BROKEN_LINK {} expected_prev={} actual_prev={}\n",
             b.segment, b.expected, b.actual
         ));
     }
-    for m in missing_sidecar {
+    for c in &run.corrupt {
+        out.push_str(&format!("CORRUPT {} reason={}\n", c.segment, c.reason));
+    }
+    for m in &run.missing_sidecar {
         out.push_str(&format!("MISSING_SIDECAR {m}\n"));
     }
-    for e in errors {
+    for e in &run.errors {
         out.push_str(&format!("ERROR {e}\n"));
     }
     out.push_str(&format!(
-        "{}: segments={segments_total} verified={verified} diverged={} broken_links={} missing_sidecar={} errors={}\n",
+        "{}: segments={} verified={} diverged={} broken_links={} missing_sidecar={} corrupt={} errors={}\n",
         wab_dir.display(),
-        diverged.len(),
-        broken_links.len(),
-        missing_sidecar.len(),
-        errors.len()
+        run.segments_total,
+        run.verified,
+        run.diverged.len(),
+        run.broken_links.len(),
+        run.missing_sidecar.len(),
+        run.corrupt.len(),
+        run.errors.len()
     ));
     out
 }
@@ -465,7 +507,7 @@ fn metrics_body(
         "# HELP weir_attest_segments Sealed segments examined by the last weir-ctl attest verify run.\n\
          # TYPE weir_attest_segments gauge\n\
          weir_attest_segments {segments_total}\n\
-         # HELP weir_attest_verify_failures Segments that diverged, had a broken chain link, or could not be verified in the last run.\n\
+         # HELP weir_attest_verify_failures Segments that diverged, had a broken chain link, were corrupt, or could not be verified in the last run.\n\
          # TYPE weir_attest_verify_failures gauge\n\
          weir_attest_verify_failures {verify_failures}\n\
          # HELP weir_attest_chain_origins Segments observed with no chain predecessor in the last run.\n\
@@ -530,12 +572,14 @@ fn write_metrics_file(
 /// - `1` — at least one [`Verdict::Diverged`], or at least one broken
 ///   inter-segment link (a segment whose recorded `prev_head` does not match
 ///   its actual predecessor's head) — both are tampering.
-/// - `2` — at least one segment could not even be checked: `verify_segment`
-///   returned `Err` (unreadable segment, undecodable sidecar), or the WAB
-///   directory itself could not be enumerated. A structurally corrupt segment
-///   falls in here too, via the same `Err` path — "corrupt" and "tampered"
-///   have different runbooks, and this is what keeps them distinguishable at
-///   the exit code.
+/// - `2` — at least one [`Verdict::Corrupt`] segment (broken structure, bytes
+///   after the footer, a seal time that no longer matches the sidecar), or at
+///   least one segment could not even be checked: `verify_segment` returned
+///   `Err` (unreadable segment, undecodable sidecar), or the WAB directory
+///   itself could not be enumerated. "Corrupt" and "tampered" have different
+///   runbooks, and this is what keeps them distinguishable at the exit code;
+///   the report's `CORRUPT` lines (`corrupt` in `--json`) tell a corrupt
+///   segment from one that could not be read.
 ///
 /// [`Verdict::MissingSidecar`] is neither: a segment nobody has run `seal` on
 /// yet is not evidence of tampering, so it does not move the exit code off
@@ -582,27 +626,46 @@ pub(crate) fn cmd_attest_verify(
     metrics_file: Option<&Path>,
     json: bool,
 ) -> ExitCode {
-    let mut errors: Vec<String> = Vec::new();
+    let mut run = collect_verify(wab_dir, shard);
+
+    if let Some(path) = metrics_file
+        && let Err(e) = write_metrics_file(
+            path,
+            run.segments_total,
+            run.failures(),
+            run.chain_origins,
+            run.missing_sidecar.len() as u64,
+        )
+    {
+        run.errors.push(format!("metrics file: {e}"));
+    }
+
+    if json {
+        crate::print_json(&verify_report_json(wab_dir, &run));
+    } else {
+        print!("{}", verify_report_text(wab_dir, &run));
+    }
+
+    run.exit_code()
+}
+
+/// The walk behind [`cmd_attest_verify`]: every segment's verdict plus the
+/// inter-segment link check, with nothing printed.
+fn collect_verify(wab_dir: &Path, shard: Option<u16>) -> VerifyRun {
+    let mut run = VerifyRun::default();
     let dirs = match shard_dirs(wab_dir, shard) {
         Ok(d) => d,
         Err(e) => {
-            errors.push(e);
+            run.errors.push(e);
             Vec::new()
         }
     };
-
-    let mut segments_total: u64 = 0;
-    let mut verified: u64 = 0;
-    let mut chain_origins: u64 = 0;
-    let mut diverged: Vec<DivergedEntry> = Vec::new();
-    let mut broken_links: Vec<BrokenLinkEntry> = Vec::new();
-    let mut missing_sidecar: Vec<String> = Vec::new();
 
     for dir in &dirs {
         let segments = match sealed_segments_in(dir) {
             Ok(s) => s,
             Err(e) => {
-                errors.push(e);
+                run.errors.push(e);
                 continue;
             }
         };
@@ -621,7 +684,7 @@ pub(crate) fn cmd_attest_verify(
         // deletion, because after either one the predecessor is simply gone.
         let mut expected_head: Option<ChainHead> = None;
         for seg in segments {
-            segments_total += 1;
+            run.segments_total += 1;
             let name = segment_name_for(&seg);
             let decoded = read_sidecar(&seg);
 
@@ -633,7 +696,7 @@ pub(crate) fn cmd_attest_verify(
             // `weir_attest_chain_origins` is what they alert on for that.
             let declares_origin = decoded.as_ref().map(|s| s.prev_head) == Some(ChainHead::ORIGIN);
             if expected_head.is_none() || declares_origin {
-                chain_origins += 1;
+                run.chain_origins += 1;
             }
 
             if let Some(expected) = expected_head
@@ -645,7 +708,7 @@ pub(crate) fn cmd_attest_verify(
                 // `expected` is a fact about what is on disk rather than an
                 // assumption about what used to be there. Deletion or
                 // substitution WITHIN the observed window still lands here.
-                broken_links.push(BrokenLinkEntry {
+                run.broken_links.push(BrokenLinkEntry {
                     segment: name.clone(),
                     expected: expected.to_hex(),
                     actual: sidecar.prev_head.to_hex(),
@@ -673,7 +736,7 @@ pub(crate) fn cmd_attest_verify(
                     // already lands in; silently passing it off as nothing
                     // worse than a missing sidecar is the bug being fixed.
                     Err(e) => {
-                        errors.push(format!("{name}: {e}"));
+                        run.errors.push(format!("{name}: {e}"));
                         None
                     }
                 },
@@ -681,83 +744,38 @@ pub(crate) fn cmd_attest_verify(
             };
 
             match verify_segment(&seg) {
-                Ok(Verdict::Verified) => verified += 1,
+                Ok(Verdict::Verified) => run.verified += 1,
                 Ok(Verdict::Diverged {
                     at_record,
                     expected,
                     actual,
                 }) => {
-                    diverged.push(DivergedEntry {
+                    run.diverged.push(DivergedEntry {
                         segment: name,
                         at_record,
                         expected: expected.to_hex(),
                         actual: actual.to_hex(),
                     });
                 }
-                Ok(Verdict::MissingSidecar) => missing_sidecar.push(name),
-                Err(e) => errors.push(format!("{name}: {e}")),
+                Ok(Verdict::MissingSidecar) => run.missing_sidecar.push(name),
+                Ok(Verdict::Corrupt { reason }) => run.corrupt.push(CorruptEntry {
+                    segment: name,
+                    reason: reason.to_string(),
+                }),
+                Err(e) => run.errors.push(format!("{name}: {e}")),
                 // `Verdict` is `#[non_exhaustive]`: a future weir-attest release
                 // could add a variant this build does not know how to classify.
                 // Treat that as "could not check" (exit 2), not silent success —
                 // the whole point of this split is to never mis-report tampering
                 // as clean.
-                Ok(_) => errors.push(format!(
+                Ok(_) => run.errors.push(format!(
                     "{name}: unrecognized Verdict variant (weir-attest version skew?)"
                 )),
             }
         }
     }
 
-    // Mirrors the exit-code split: a "failure" here is exactly what pushes the
-    // exit code off 0 — diverged content, a broken inter-segment link (both
-    // tampering), and errors (could not check). `MissingSidecar` is
-    // deliberately excluded (see the function docs).
-    let verify_failures = diverged.len() as u64 + broken_links.len() as u64 + errors.len() as u64;
-
-    if let Some(path) = metrics_file
-        && let Err(e) = write_metrics_file(
-            path,
-            segments_total,
-            verify_failures,
-            chain_origins,
-            missing_sidecar.len() as u64,
-        )
-    {
-        errors.push(format!("metrics file: {e}"));
-    }
-
-    if json {
-        crate::print_json(&verify_report_json(
-            wab_dir,
-            segments_total,
-            verified,
-            &diverged,
-            &broken_links,
-            &missing_sidecar,
-            &errors,
-        ));
-    } else {
-        print!(
-            "{}",
-            verify_report_text(
-                wab_dir,
-                segments_total,
-                verified,
-                &diverged,
-                &broken_links,
-                &missing_sidecar,
-                &errors,
-            )
-        );
-    }
-
-    if !errors.is_empty() {
-        ExitCode::from(2)
-    } else if !diverged.is_empty() || !broken_links.is_empty() {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
-    }
+    run
 }
 
 #[cfg(test)]
@@ -913,10 +931,10 @@ mod tests {
 
     #[test]
     fn an_unreadable_segment_exits_two_not_one() {
-        // A structurally corrupt segment fails inside `SegmentReader`, so
-        // `verify_segment` returns `Err`, which must map to exit 2
-        // ("could not check"), never 1 ("tampered") — corrupt and tampered
-        // have different runbooks. `verify_segment` only reaches the reader
+        // A segment that is not a segment at all fails weir-wab's structural
+        // check, so `verify_segment` reports `Corrupt`, which must map to
+        // exit 2, never 1 ("tampered") — corrupt and tampered have different
+        // runbooks. `verify_segment` only reaches that check
         // once a sidecar exists (a missing sidecar short-circuits earlier), so
         // this seals first, THEN corrupts the segment bytes in place.
         let scratch = Scratch::new("unreadable");
@@ -937,6 +955,74 @@ mod tests {
             ExitCode::from(2),
             "an unreadable/corrupt segment must exit 2, distinct from tampering's exit 1"
         );
+    }
+
+    /// Audit #12: bytes appended after a sealed segment's footer leave every
+    /// record chaining to the sidecar's head. The run must report the segment
+    /// as CORRUPT, its own category, and exit 2 like any structural fault —
+    /// not verify it, and not file it as a version-skew error.
+    #[test]
+    fn bytes_after_the_footer_are_reported_corrupt_and_exit_two() {
+        use std::io::Write as _;
+        let scratch = Scratch::new("corrupt_trailing");
+        let shard = scratch.path().join("shard_00");
+        let seg = shard.join("seg_00000000.wab.sealed");
+        write_segment(&seg, 0, &[b"a", b"b"]);
+        cmd_attest_seal(scratch.path(), None, false).unwrap();
+        let mut f = std::fs::OpenOptions::new().append(true).open(&seg).unwrap();
+        f.write_all(b"appended").unwrap();
+        drop(f);
+
+        let run = collect_verify(scratch.path(), None);
+        assert_eq!(run.verified, 0, "a corrupt segment is not verified");
+        assert!(run.errors.is_empty(), "not an error: {:?}", run.errors);
+        assert_eq!(run.corrupt.len(), 1);
+        assert_eq!(run.corrupt[0].segment, "shard_00/seg_00000000.wab.sealed");
+        assert!(
+            run.corrupt[0].reason.contains("after the footer"),
+            "the reason names the fault: {}",
+            run.corrupt[0].reason
+        );
+        assert_eq!(run.failures(), 1);
+        assert_eq!(run.exit_code(), ExitCode::from(2));
+
+        let text = verify_report_text(scratch.path(), &run);
+        assert!(
+            text.contains("CORRUPT shard_00/seg_00000000.wab.sealed reason="),
+            "{text:?}"
+        );
+        assert!(text.contains("corrupt=1"), "{text:?}");
+        let json = verify_report_json(scratch.path(), &run);
+        assert_eq!(
+            json["corrupt"][0]["segment"],
+            "shard_00/seg_00000000.wab.sealed"
+        );
+        assert_eq!(
+            cmd_attest_verify(scratch.path(), None, None, false),
+            ExitCode::from(2)
+        );
+    }
+
+    /// A corrupt segment outranks a divergence elsewhere in the run, as an
+    /// error does: exit 2, not 1.
+    #[test]
+    fn corrupt_and_diverged_together_exit_two() {
+        let run = VerifyRun {
+            segments_total: 2,
+            diverged: vec![DivergedEntry {
+                segment: "shard_00/seg_00000000.wab.sealed".to_string(),
+                at_record: None,
+                expected: "aa".repeat(32),
+                actual: "bb".repeat(32),
+            }],
+            corrupt: vec![CorruptEntry {
+                segment: "shard_00/seg_00000001.wab.sealed".to_string(),
+                reason: "extra bytes after the footer".to_string(),
+            }],
+            ..VerifyRun::default()
+        };
+        assert_eq!(run.exit_code(), ExitCode::from(2));
+        assert_eq!(run.failures(), 2);
     }
 
     #[test]
@@ -1168,7 +1254,7 @@ mod tests {
             "an empty WAB directory is not a failure"
         );
 
-        let text = verify_report_text(scratch.path(), 0, 0, &[], &[], &[], &[]);
+        let text = verify_report_text(scratch.path(), &VerifyRun::default());
         assert!(
             text.contains("nothing to verify"),
             "an empty run must say so explicitly rather than print zeroed counters \
@@ -1182,15 +1268,11 @@ mod tests {
         // directory itself could not be enumerated) — that case must keep its
         // ERROR line(s), not get swallowed by the "nothing to verify" message.
         let scratch = Scratch::new("verify_empty_but_errored");
-        let text = verify_report_text(
-            scratch.path(),
-            0,
-            0,
-            &[],
-            &[],
-            &[],
-            &["shard_00: read failed".to_string()],
-        );
+        let run = VerifyRun {
+            errors: vec!["shard_00: read failed".to_string()],
+            ..VerifyRun::default()
+        };
+        let text = verify_report_text(scratch.path(), &run);
         assert!(!text.contains("nothing to verify"));
         assert!(text.contains("ERROR shard_00: read failed"));
     }
@@ -1201,19 +1283,17 @@ mod tests {
         // both the expected and actual `prev_head` values — a boolean
         // "something is wrong" leaves the operator nowhere to start.
         let scratch = Scratch::new("broken_link_text");
-        let text = verify_report_text(
-            scratch.path(),
-            3,
-            2,
-            &[],
-            &[BrokenLinkEntry {
+        let run = VerifyRun {
+            segments_total: 3,
+            verified: 2,
+            broken_links: vec![BrokenLinkEntry {
                 segment: "shard_00/seg_00000002.wab.sealed".to_string(),
                 expected: "aa".repeat(32),
                 actual: ChainHead::ORIGIN.to_hex(),
             }],
-            &[],
-            &[],
-        );
+            ..VerifyRun::default()
+        };
+        let text = verify_report_text(scratch.path(), &run);
         assert!(
             text.contains("BROKEN_LINK shard_00/seg_00000002.wab.sealed expected_prev=aaaa"),
             "the report must name the boundary segment and both heads: {text:?}"
