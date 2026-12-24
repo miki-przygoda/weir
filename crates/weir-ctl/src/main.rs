@@ -115,7 +115,7 @@ enum Command {
     Status {
         /// The daemon's admin socket. Default: derived from --wab-dir
         /// (<parent>/<basename>.admin.sock), then /var/lib/weir/wab.admin.sock.
-        #[arg(long, env = "WEIR_ADMIN_SOCKET_PATH")]
+        #[arg(long, env = weir_status::admin::ENV_SOCKET_PATH)]
         admin_socket: Option<PathBuf>,
         /// host:port of the daemon's metrics listener (serves /status and /metrics).
         #[arg(long, default_value = DEFAULT_METRICS_ADDR)]
@@ -184,7 +184,7 @@ struct DrainArgs {
 struct AdminArgs {
     /// The daemon's admin socket. Default: derived from --wab-dir
     /// (<parent>/<basename>.admin.sock), then /var/lib/weir/wab.admin.sock.
-    #[arg(long, env = "WEIR_ADMIN_SOCKET_PATH")]
+    #[arg(long, env = weir_status::admin::ENV_SOCKET_PATH)]
     admin_socket: Option<PathBuf>,
     /// The daemon's wab_dir: derives the socket path, and the daemon's reply
     /// must name this directory's inode.
@@ -2760,6 +2760,33 @@ fn join_ids(ids: &[u16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit #26: weir-ctl and the daemon read the admin socket path from one
+    /// constant, so a rename cannot leave them reading different variables.
+    /// Every `--admin-socket`, in every subcommand, takes it.
+    #[test]
+    fn every_admin_socket_flag_reads_the_shared_env_var() {
+        use clap::CommandFactory as _;
+        fn walk(cmd: &clap::Command, found: &mut usize) {
+            for arg in cmd.get_arguments() {
+                if arg.get_id() == "admin_socket" {
+                    assert_eq!(
+                        arg.get_env().and_then(|e| e.to_str()),
+                        Some(weir_status::admin::ENV_SOCKET_PATH),
+                        "`{} --admin-socket`",
+                        cmd.get_name()
+                    );
+                    *found += 1;
+                }
+            }
+            for sub in cmd.get_subcommands() {
+                walk(sub, found);
+            }
+        }
+        let mut found = 0;
+        walk(&Cli::command(), &mut found);
+        assert!(found >= 2, "status and the admin verbs take --admin-socket");
+    }
 
     #[test]
     fn has_weir_metrics_detects_weir_series() {
