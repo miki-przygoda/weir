@@ -758,21 +758,15 @@ mod tests {
 
         /// Writes a CA, a leaf signed by it and the leaf's key into `dir`.
         fn write_material(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
-            let mut ca_params = rcgen::CertificateParams::new(vec![]).unwrap();
-            ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-            let ca_key = rcgen::KeyPair::generate().unwrap();
-            let ca = ca_params.self_signed(&ca_key).unwrap();
-            let leaf_params = rcgen::CertificateParams::new(vec!["weir-test".to_string()]).unwrap();
-            let leaf_key = rcgen::KeyPair::generate().unwrap();
-            let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).unwrap();
+            let m = weir_testkit::tls::ca_and_leaf();
             let (cert, key, ca_path) = (
                 dir.join("cert.pem"),
                 dir.join("key.pem"),
                 dir.join("ca.pem"),
             );
-            std::fs::write(&cert, leaf.pem()).unwrap();
-            std::fs::write(&key, leaf_key.serialize_pem()).unwrap();
-            std::fs::write(&ca_path, ca.pem()).unwrap();
+            std::fs::write(&cert, m.cert_pem).unwrap();
+            std::fs::write(&key, m.key_pem).unwrap();
+            std::fs::write(&ca_path, m.ca_pem).unwrap();
             (cert, key, ca_path)
         }
 
