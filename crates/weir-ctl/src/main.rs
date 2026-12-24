@@ -601,7 +601,7 @@ struct ShardStat {
 /// (`.wab.confirmed` > `.wab.sealed` > `.wab`, longest-suffix first so the bare
 /// `.wab` test can't shadow the others) and rolling up the dead-letter sibling
 /// through the same `dl_segments` filter the `dl` commands use. Returns the
-/// shards (sorted by name) plus the dead-letter `(file_count, bytes)`; any other
+/// shards (in numeric shard order) plus the dead-letter `(file_count, bytes)`; any other
 /// non-shard directory (`quarantine/`, `lost+found`, see `is_shard_dir_name`)
 /// is skipped. Factored out of `cmd_segments` so this load-bearing accounting
 /// is unit-testable without capturing stdout. Note: `confirmed` markers contribute 0 bytes (only
@@ -667,7 +667,9 @@ fn scan_segments(wab_dir: &Path) -> Result<(Vec<ShardStat>, u64, u64), String> {
         shards.push(st);
     }
 
-    shards.sort_by(|a, b| a.name.cmp(&b.name));
+    // By shard id, not name: past `shard_99` a name sort puts `shard_100`
+    // before `shard_20` (audit #18).
+    shards.sort_by_key(|s| weir_wab::shard_id_from_dir_name(&s.name));
     Ok((shards, dl_files, dl_bytes))
 }
 
@@ -679,8 +681,7 @@ fn scan_segments(wab_dir: &Path) -> Result<(Vec<ShardStat>, u64, u64), String> {
 /// when `wab_dir` is a mount root, which would otherwise show as a phantom
 /// shard row.
 fn is_shard_dir_name(name: &str) -> bool {
-    name.strip_prefix("shard_")
-        .is_some_and(|id| id.parse::<usize>().is_ok())
+    weir_wab::shard_id_from_dir_name(name).is_some()
 }
 
 /// A shard directory's segment files (name, state, size), classified by
@@ -3859,6 +3860,22 @@ weir_ready 1
                 .any(|l| l.contains("2 panics") && l.contains("every shard is up")),
             "{w:?}"
         );
+    }
+
+    /// Audit #18: `shard_{id:02}` is a minimum width, so past `shard_99` a
+    /// sort by name put `shard_100` before `shard_20`. `segments` lists shards
+    /// in numeric order, as `attest` already did.
+    #[test]
+    fn scan_segments_orders_shards_numerically_past_99() {
+        let dir = std::env::temp_dir().join(format!("weir_ctl_scan_order_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for id in [100, 2, 20, 10] {
+            std::fs::create_dir_all(dir.join(format!("shard_{id:02}"))).unwrap();
+        }
+        let (shards, _, _) = scan_segments(&dir).unwrap();
+        let names: Vec<&str> = shards.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["shard_02", "shard_10", "shard_20", "shard_100"]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -42,18 +42,12 @@ use weir_wab::SegmentState;
 /// for anything else (including the daemon's reserved `quarantine/` and
 /// `dead_letter/` subdirs).
 ///
-/// Mirrors `weir-server`'s `wab::segment::shard_id_from_path` (`pub(crate)`
-/// there, so re-derived rather than imported — different crate). Needed for
-/// ordering, not just filtering: `shard_{id:02}` is a MINIMUM width, so past
-/// `shard_99` a plain lexicographic sort would put `shard_100` before
-/// `shard_20` (P2-F3, already fixed twice in `weir-server`: `wab/mod.rs` and
-/// `wab/recovery.rs`).
-fn shard_id_from_dir_name(path: &Path) -> Option<usize> {
-    path.file_name()?
-        .to_str()?
-        .strip_prefix("shard_")?
-        .parse()
-        .ok()
+/// `weir_wab::shard_id_from_dir_name` on the path's last component, the rule
+/// the daemon and every `weir-ctl` listing share. Needed for ordering, not
+/// just filtering: `shard_{id:02}` is a MINIMUM width, so past `shard_99` a
+/// plain lexicographic sort would put `shard_100` before `shard_20` (P2-F3).
+fn shard_id_from_dir_name(path: &Path) -> Option<u16> {
+    weir_wab::shard_id_from_dir_name(path.file_name()?.to_str()?)
 }
 
 /// Shard directories under `wab_dir`, optionally narrowed to one shard id,
@@ -1200,7 +1194,7 @@ mod tests {
             std::fs::create_dir_all(scratch.path().join(format!("shard_{id:02}"))).unwrap();
         }
         let dirs = shard_dirs(scratch.path(), None).unwrap();
-        let ids: Vec<Option<usize>> = dirs.iter().map(|p| shard_id_from_dir_name(p)).collect();
+        let ids: Vec<Option<u16>> = dirs.iter().map(|p| shard_id_from_dir_name(p)).collect();
         assert_eq!(
             ids,
             vec![Some(3), Some(20), Some(100)],

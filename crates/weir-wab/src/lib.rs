@@ -639,6 +639,24 @@ pub fn verify_sealed_segment(
     Ok(SegmentVerification { header, footer })
 }
 
+/// The shard id in a shard directory's name: `shard_00` is `0`, `shard_128` is
+/// `128`. `None` for anything else, including the daemon's reserved
+/// `quarantine/` and `dead_letter/` and a stray `lost+found`.
+///
+/// Only ASCII digits are accepted after `shard_` (`str::parse` alone would
+/// take `shard_+1`), and the id must fit the `u16` a segment header carries.
+///
+/// Sort shard directories by this, never by name: the daemon names them
+/// `shard_{id:02}`, a *minimum* width, so past `shard_99` a name sort puts
+/// `shard_100` before `shard_20`.
+pub fn shard_id_from_dir_name(name: &str) -> Option<u16> {
+    let digits = name.strip_prefix("shard_")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 /// The on-disk lifecycle state of a segment file, inferred from its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentState {
@@ -689,6 +707,28 @@ mod tests {
     use format::{Compression, SENTINEL, build_segment_header, max_stored_record_bytes};
     use std::io::Write;
     use std::path::PathBuf;
+
+    #[test]
+    fn shard_id_from_dir_name_takes_only_shard_and_digits() {
+        assert_eq!(shard_id_from_dir_name("shard_00"), Some(0));
+        assert_eq!(shard_id_from_dir_name("shard_07"), Some(7));
+        assert_eq!(shard_id_from_dir_name("shard_128"), Some(128));
+        assert_eq!(shard_id_from_dir_name("shard_65535"), Some(u16::MAX));
+        for name in [
+            "shard_",
+            "shard_+1",
+            "shard_-1",
+            "shard_1a",
+            "shard_x",
+            "shard_65536",
+            "quarantine",
+            "dead_letter",
+            "lost+found",
+            "Shard_01",
+        ] {
+            assert_eq!(shard_id_from_dir_name(name), None, "{name}");
+        }
+    }
 
     fn tmp_path(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(

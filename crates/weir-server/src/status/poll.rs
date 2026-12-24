@@ -1047,8 +1047,7 @@ pub(crate) fn scan_wab_lag(
                 (r.quarantine_files, r.quarantine_bytes) = dir_files_and_bytes(&path)?;
             }
             n => {
-                let Some(shard) = n.strip_prefix("shard_").and_then(|s| s.parse::<u16>().ok())
-                else {
+                let Some(shard) = weir_wab::shard_id_from_dir_name(n) else {
                     continue;
                 };
                 scan_shard(&path, shard, cache, &mut seen, &mut r)?;

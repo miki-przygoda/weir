@@ -92,7 +92,9 @@ pub(crate) fn scan_disk(wab_dir: &Path, now_ms: u64) -> Result<DiskFacts, String
         }
         shards.push(scan_shard(&path, name));
     }
-    shards.sort_by(|a, b| a.name.cmp(&b.name));
+    // By shard id, not name: past `shard_99` a name sort puts `shard_100`
+    // before `shard_20` (audit #18).
+    shards.sort_by_key(|s| s.id);
 
     let dl = crate::dl_segments(&crate::dead_letter_dir(wab_dir))?;
     let q = crate::quarantine_segments(&crate::quarantine_dir(wab_dir))?;
@@ -109,7 +111,7 @@ pub(crate) fn scan_disk(wab_dir: &Path, now_ms: u64) -> Result<DiskFacts, String
 
 fn scan_shard(dir: &Path, name: String) -> ShardDisk {
     let mut s = ShardDisk {
-        id: name.strip_prefix("shard_").and_then(|n| n.parse().ok()),
+        id: weir_wab::shard_id_from_dir_name(&name),
         name,
         ..ShardDisk::default()
     };
@@ -217,6 +219,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Audit #18: the offline status view lists shards in numeric order past
+    /// `shard_99`, not by name.
+    #[test]
+    fn scan_disk_orders_shards_numerically_past_99() {
+        let wab = tmp("order");
+        for id in [100, 2, 20, 10] {
+            std::fs::create_dir_all(wab.join(format!("shard_{id:02}"))).unwrap();
+        }
+        let f = scan_disk(&wab, NOW_MS).unwrap();
+        let ids: Vec<Option<u16>> = f.shards.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec![Some(2), Some(10), Some(20), Some(100)]);
+        std::fs::remove_dir_all(&wab).ok();
     }
 
     /// Header (with a chosen created_at) + sentinel + footer. No record bodies:

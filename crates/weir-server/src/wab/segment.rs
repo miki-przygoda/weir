@@ -421,11 +421,7 @@ pub(crate) fn segment_counter_from_path(path: &Path) -> Option<u64> {
 /// daemon's reserved `quarantine/` and `dead_letter/` subdirs, which then sort
 /// first and are skipped by the recovery scans.
 pub(crate) fn shard_id_from_path(path: &Path) -> Option<usize> {
-    path.file_name()?
-        .to_str()?
-        .strip_prefix("shard_")?
-        .parse()
-        .ok()
+    weir_wab::shard_id_from_dir_name(path.file_name()?.to_str()?).map(usize::from)
 }
 
 /// Formats a segment file name for a given shard directory and counter.
