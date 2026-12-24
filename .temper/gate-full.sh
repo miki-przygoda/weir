@@ -5,7 +5,10 @@
 # <logs>/<worktree>/latest-full/summary.txt for its last line, `GATE full rc=N`.
 #
 # 1. CI's lint, test, msrv, advisories and dst jobs, natively in the gate slot
-#    (cargo, with the slot's target dir and the shared compiler cache).
+#    (cargo, with the slot's target dir and the shared compiler cache),
+#    including lint's three non-cargo checks: the crypto tree stays ring-only
+#    with one rustls, the alert rules pass promtool, and systemd's
+#    @system-service set still allows flock. Keep those in step with ci.yml.
 # 2. CI's container jobs under act, in a clean clone of HEAD (act needs a real
 #    .git, and the jobs write into the tree), with the runner images already
 #    on the machine (--pull=false, so a registry outage doesn't fail the gate),
@@ -37,6 +40,40 @@ step clippy-all        'cargo clippy --all-targets --all-features -- -D warnings
 step clippy-nodefault  'cargo clippy --all-targets --no-default-features -- -D warnings'
 step clippy-s3         'cargo clippy --all-targets --features weir-server/s3-sink -- -D warnings'
 step demo-version      './scripts/sync-demo-version.sh && git diff --exit-code demo/version.js'
+# ci.yml lint: "Crypto provider stays on ring".
+step ring-only '
+if cargo tree -p weir-server --all-features --prefix none | grep -q "^aws-lc-sys"; then
+  echo "aws-lc-sys entered the tree; the workspace is ring-only" >&2
+  cargo tree -p weir-server --all-features -i aws-lc-sys >&2
+  exit 1
+fi
+versions=$(cargo tree -p weir-server --all-features --prefix none \
+           | grep -E "^rustls v" | awk "{print \$1\" \"\$2}" | sort -u)
+count=$(printf "%s\n" "$versions" | wc -l | tr -d " ")
+if [ "$count" -ne 1 ]; then
+  echo "expected exactly 1 rustls version, found $count:" >&2
+  printf "%s\n" "$versions" >&2
+  exit 1
+fi
+echo "ring only, one rustls: $versions"'
+# ci.yml lint: "Alert rules parse and behave" (same image tag as CI).
+step promtool '
+set -e
+docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/r:ro" -w /r \
+  prom/prometheus:v3.14.0 check rules weir-alerts.yml
+docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/r:ro" -w /r \
+  prom/prometheus:v3.14.0 test rules weir-alerts_test.yml'
+# ci.yml lint: "systemd @system-service still allows flock". Unlike CI, a box
+# without systemd-analyze fails the step: a skipped check is not a green one.
+step systemd-flock '
+command -v systemd-analyze >/dev/null || { echo "systemd-analyze not found" >&2; exit 1; }
+set_members=$(systemd-analyze syscall-filter @system-service)
+if ! printf "%s\n" "$set_members" | grep -qw flock; then
+  echo "flock is not in systemd'"'"'s @system-service syscall set;" \
+       "weir.service'"'"'s SystemCallFilter would make the wab_dir lock fail with EPERM" >&2
+  exit 1
+fi
+echo "flock is in @system-service ($(systemd-analyze --version | head -n 1))"'
 step test-ws           'cargo test --no-fail-fast --workspace --exclude weir-server'
 step test-s3           'cargo test --no-fail-fast -p weir-sink-s3'
 step test-srv          "cargo test --no-fail-fast -p weir-server $SRV"
