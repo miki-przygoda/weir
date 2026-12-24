@@ -2,7 +2,7 @@
 
 use crate::creds::CredentialChain;
 use crate::redact::{sanitize_log_excerpt, truncate};
-use crate::sigv4::{SigningParams, sign};
+use crate::sigv4::{PayloadDigest, SigningParams, sign};
 
 /// Whether a failed request should be retried or dead-lettered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,11 +235,14 @@ impl S3Client {
             .unwrap_or_default()
     }
 
+    /// Signs and sends one request. `payload_sha256` is `body`'s digest, hashed
+    /// once by the caller so a PUT can reuse it for its checksum header.
     async fn send(
         &self,
         method: &str,
         key: &str,
         body: Vec<u8>,
+        payload_sha256: PayloadDigest,
         extra: Vec<(String, String)>,
     ) -> Result<(u16, String), S3Error> {
         let now = Self::now_unix();
@@ -256,7 +259,7 @@ impl S3Client {
             query: &[],
             host: &host,
             extra_headers: &extra,
-            payload: &body,
+            payload_sha256,
             access_key_id: &creds.access_key_id,
             secret_access_key: creds.secret_access_key.expose(),
             session_token: creds
@@ -310,6 +313,7 @@ impl S3Client {
         body: Vec<u8>,
         content_type: &'static str,
     ) -> Result<(), S3Error> {
+        let digest = PayloadDigest::of(&body);
         let mut extra = vec![
             ("content-type".to_string(), content_type.to_string()),
             // REQUIRED, not optional. S3 rejects any PutObject landing under an
@@ -319,18 +323,15 @@ impl S3Client {
             // answers 400 InvalidRequest and, before this was fixed, weir
             // dead-lettered the entire backlog while reporting Healthy.
             //
-            // SHA-256 rather than MD5 because the payload digest is already
-            // computed for SigV4, so this costs one base64 of bytes we hashed
-            // anyway and avoids adding an md5 crate. Being an x-amz-* header it
+            // SHA-256 rather than MD5 because SigV4 needs the payload digest
+            // anyway: it is computed once below and reused, so this costs one
+            // base64 and avoids adding an md5 crate. Being an x-amz-* header it
             // is signed, which is why it goes through `extra` rather than being
             // attached after signing.
-            (
-                "x-amz-checksum-sha256".to_string(),
-                crate::sigv4::sha256_base64(&body),
-            ),
+            ("x-amz-checksum-sha256".to_string(), digest.base64()),
         ];
         extra.extend(self.put_headers.iter().cloned());
-        let (status, body_text) = self.send("PUT", key, body, extra).await?;
+        let (status, body_text) = self.send("PUT", key, body, digest, extra).await?;
         if (200..300).contains(&status) {
             return Ok(());
         }
@@ -348,7 +349,9 @@ impl S3Client {
     /// Probes the bucket. Returns the raw status so [`crate::S3Sink::health`]
     /// can distinguish 403 from 404.
     pub(crate) async fn head_bucket(&self) -> Result<u16, S3Error> {
-        let (status, _) = self.send("HEAD", "", Vec::new(), Vec::new()).await?;
+        let (status, _) = self
+            .send("HEAD", "", Vec::new(), PayloadDigest::of(b""), Vec::new())
+            .await?;
         Ok(status)
     }
 }

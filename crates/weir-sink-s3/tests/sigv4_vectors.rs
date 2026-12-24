@@ -18,7 +18,9 @@
 //! (`docs/conformance.md`): checked-in canonical vectors that cannot drift,
 //! because implementation and expectation are asserted against the same files.
 
-use weir_sink_s3::sigv4_test_hooks::{SigningParams, canonical_request, signature, string_to_sign};
+use weir_sink_s3::sigv4_test_hooks::{
+    PayloadDigest, SigningParams, canonical_request, signature, string_to_sign,
+};
 
 const SKIP: &[&str] = &[
     "get-relative-normalized",
@@ -188,7 +190,7 @@ fn every_applicable_aws_vector_matches_at_every_stage() {
             query: &query,
             host: &host,
             extra_headers: &extra,
-            payload: &payload,
+            payload_sha256: PayloadDigest::of(&payload),
             access_key_id: creds["access_key_id"].as_str().unwrap(),
             secret_access_key: creds["secret_access_key"].as_str().unwrap(),
             session_token: token.as_deref(),

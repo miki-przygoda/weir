@@ -365,7 +365,8 @@ impl Sink for S3Sink {
 /// change in a patch release.
 pub mod sigv4_test_hooks {
     pub use crate::sigv4::{
-        Signed, SigningParams, canonical_request, sign, signature, string_to_sign, uri_encode_path,
+        PayloadDigest, Signed, SigningParams, canonical_request, sign, signature, string_to_sign,
+        uri_encode_path,
     };
 }
 
