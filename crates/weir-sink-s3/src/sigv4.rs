@@ -42,8 +42,9 @@ pub struct SigningParams<'a> {
     /// Headers to sign beyond the required set. `host` and the `x-amz-*`
     /// headers are added by [`sign`]; do not pass them here.
     pub extra_headers: &'a [(String, String)],
-    /// Request body.
-    pub payload: &'a [u8],
+    /// SHA-256 of the request body, computed once by the caller
+    /// ([`PayloadDigest::of`]) and read everywhere the signature needs it.
+    pub payload_sha256: PayloadDigest,
     /// Access key id.
     pub access_key_id: &'a str,
     /// Secret access key.
@@ -96,14 +97,43 @@ fn sha256_hex(data: &[u8]) -> String {
     hex(Sha256::digest(data))
 }
 
+/// The SHA-256 of a request body, hashed once.
+///
+/// A PUT needs the body's digest in three places: `x-amz-content-sha256`
+/// (hex, signed), the canonical request's last line (hex), and
+/// `x-amz-checksum-sha256` (base64, which Object Lock requires). Carrying the
+/// digest rather than the body means a large batch is hashed once per PUT, not
+/// four times (audit #11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PayloadDigest([u8; 32]);
+
+impl PayloadDigest {
+    /// Hashes `body`.
+    pub fn of(body: &[u8]) -> Self {
+        Self(Sha256::digest(body).into())
+    }
+
+    /// The hex form `x-amz-content-sha256` and the canonical request take.
+    pub fn hex(&self) -> String {
+        hex(self.0)
+    }
+
+    /// The base64-of-raw-digest form `x-amz-checksum-sha256` takes.
+    pub fn base64(&self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(self.0)
+    }
+}
+
 /// Base64 of the raw SHA-256 digest — the form `x-amz-checksum-sha256` takes.
 ///
 /// Distinct from [`sha256_hex`], which produces the hex form
 /// `x-amz-content-sha256` takes. Both cover the same bytes; S3 wants different
-/// encodings in the two headers.
-pub fn sha256_base64(data: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(Sha256::digest(data))
+/// encodings in the two headers. The request path uses [`PayloadDigest`]; this
+/// stays for the encoding tests.
+#[cfg(test)]
+fn sha256_base64(data: &[u8]) -> String {
+    PayloadDigest::of(data).base64()
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -228,7 +258,7 @@ fn required_headers(p: &SigningParams<'_>) -> Vec<(String, String)> {
         ("x-amz-date".to_string(), amz_date(p.timestamp_nanos)),
     ];
     if p.sign_payload_header {
-        h.push(("x-amz-content-sha256".to_string(), sha256_hex(p.payload)));
+        h.push(("x-amz-content-sha256".to_string(), p.payload_sha256.hex()));
     }
     if let Some(tok) = p.session_token {
         h.push(("x-amz-security-token".to_string(), tok.to_string()));
@@ -251,7 +281,7 @@ pub fn canonical_request(p: &SigningParams<'_>) -> String {
         canonical_query(p.query),
         canonical_headers,
         signed_headers_list(&headers),
-        sha256_hex(p.payload),
+        p.payload_sha256.hex(),
     )
 }
 
@@ -371,6 +401,44 @@ mod tests {
         );
     }
 
+    /// Audit #11: the body is hashed once, by the caller, and every place the
+    /// signer needs the digest reads that one value. Signing with a digest that
+    /// is not the body's proves the signer no longer rehashes the body: the
+    /// canonical request and the signed header carry the digest it was given.
+    #[test]
+    fn the_signer_uses_the_digest_it_is_given_and_never_rehashes() {
+        let digest = PayloadDigest::of(b"hello");
+        let p = SigningParams {
+            method: "PUT",
+            uri_path: "/k",
+            query: &[],
+            host: "example.amazonaws.com",
+            extra_headers: &[],
+            payload_sha256: digest,
+            access_key_id: "AKIDEXAMPLE",
+            secret_access_key: "secret",
+            session_token: None,
+            region: "us-east-1",
+            service: "s3",
+            sign_payload_header: true,
+            timestamp_nanos: 1_440_938_160 * 1_000_000_000,
+        };
+        let hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        assert_eq!(digest.hex(), hello);
+        let canonical = canonical_request(&p);
+        assert!(canonical.ends_with(hello), "{canonical}");
+        assert!(canonical.contains(&format!("x-amz-content-sha256:{hello}\n")));
+        let signed = sign(&p);
+        assert!(
+            signed
+                .headers
+                .iter()
+                .any(|(k, v)| k == "x-amz-content-sha256" && v == hello)
+        );
+        // One digest, both encodings S3 wants.
+        assert_eq!(digest.base64(), sha256_base64(b"hello"));
+    }
+
     #[test]
     fn percent_escapes_use_uppercase_hex() {
         // Only the two digits FOLLOWING a '%' are escape hex. Literal a-f
@@ -423,7 +491,7 @@ mod tests {
             query: &[],
             host: "example.amazonaws.com",
             extra_headers: &[],
-            payload: b"",
+            payload_sha256: PayloadDigest::of(b""),
             access_key_id: "AKIDEXAMPLE",
             secret_access_key: "secret",
             session_token: None,

@@ -100,11 +100,31 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Build provenance: id-token mints the OIDC token Sigstore signs with,
+      # attestations stores the attestation against this repository. No
+      # artifact-metadata: nothing here is pushed to a registry.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
           path: artifacts/
+      # Something to check a download against beyond GitHub's TLS (audit #72).
+      # SHA256SUMS catches a corrupted or swapped file; it is uploaded next to
+      # the binaries, so on its own it is only as trustworthy as the release
+      # page. The provenance attestation below is what ties each binary to this
+      # repository, this workflow and the tagged commit.
+      - name: SHA256SUMS
+        working-directory: artifacts
+        run: |
+          sha256sum weir-server-* > SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 4
+      - name: Build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: artifacts/weir-server-*
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*

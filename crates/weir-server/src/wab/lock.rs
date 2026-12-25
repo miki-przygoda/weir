@@ -238,13 +238,10 @@ impl HolderInfo {
     /// formatting characters are stripped from every value, and a value longer
     /// than [`FIELD_MAX_BYTES`] is dropped (left empty) rather than echoed.
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        let mut end = text.len().min(RECORD_MAX_BYTES);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
+        let text = crate::sink::text::truncate_on_char_boundary(text, RECORD_MAX_BYTES);
         let mut info = HolderInfo::default();
         let mut pid = None;
-        for line in text[..end].lines() {
+        for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else {
                 continue;
             };
@@ -277,12 +274,7 @@ const FIELD_MAX_BYTES: usize = 256;
 /// (newlines, ESC, BEL, C1) and Unicode bidi/zero-width formatting are removed;
 /// `None` when what is left is still longer than [`FIELD_MAX_BYTES`].
 fn sanitise_field(v: &str) -> Option<String> {
-    let invisible = |c: char| {
-        c.is_control()
-            || matches!(c,
-                '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
-    };
+    let invisible = crate::sink::text::is_log_unsafe;
     // Bail out before building a huge string: anything this long is dropped.
     if v.len() > FIELD_MAX_BYTES * 4 {
         return None;

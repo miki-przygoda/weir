@@ -20,23 +20,14 @@ pub(crate) const ADMIN_TEXT_MAX: usize = 2048;
 /// Makes a sink or probe message safe to keep for the admin view: URL userinfo
 /// passwords and credential query parameters redacted
 /// (`sink::redact_url_password`, which also runs the query-credential pass),
-/// control characters replaced with `.`, and the result capped at
+/// control and bidi formatting characters replaced with `.`
+/// (`sink::text::sanitize_log_excerpt`), and the result capped at
 /// [`ADMIN_TEXT_MAX`] bytes on a char boundary. Never reaches the public view:
 /// the public status type has no field that can hold it (spec §5.1).
 pub(crate) fn sanitize_admin_text(s: &str) -> String {
     let redacted = crate::sink::redact_url_password(s);
-    let mut out: String = redacted
-        .chars()
-        .map(|c| if c.is_control() { '.' } else { c })
-        .collect();
-    if out.len() > ADMIN_TEXT_MAX {
-        let mut cut = ADMIN_TEXT_MAX;
-        while !out.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        out.truncate(cut);
-    }
-    out
+    let out = crate::sink::text::sanitize_log_excerpt(&redacted);
+    crate::sink::text::truncate_on_char_boundary(&out, ADMIN_TEXT_MAX).to_string()
 }
 
 /// The drain's handle on the status board. `None` = unobserved (tests).

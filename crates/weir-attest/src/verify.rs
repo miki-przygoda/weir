@@ -87,6 +87,48 @@ pub enum Verdict {
     },
     /// No sidecar exists for this segment.
     MissingSidecar,
+    /// The file is not the sealed segment `seal` chained: its structure is
+    /// broken (no sentinel or footer, a CRC mismatch, bytes after the footer,
+    /// a footer that disagrees with the records) or its footer's seal time no
+    /// longer matches the sidecar's copy.
+    ///
+    /// Distinct from [`Verdict::Diverged`]: the records may still chain, and
+    /// corruption and tampering have different runbooks. Checked first, as in
+    /// [`chain_segment`], so a structural fault is never reported as a chain
+    /// result.
+    Corrupt {
+        /// What is wrong with the file.
+        reason: Corruption,
+    },
+}
+
+/// Why [`verify_segment`] reported a segment [`Verdict::Corrupt`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Corruption {
+    /// `weir_wab::verify_sealed_segment` rejected the file.
+    Structure(weir_wab::SegmentVerifyError),
+    /// The footer's `sealed_at` differs from the one the sidecar recorded at
+    /// seal time. `sealed_at` sits after the sentinel, outside `file_crc32`,
+    /// so this comparison is the only thing that catches a changed seal time.
+    SealedAtMismatch {
+        /// The seal time the sidecar recorded, unix nanoseconds.
+        sidecar: i64,
+        /// The seal time the footer now holds, unix nanoseconds.
+        footer: i64,
+    },
+}
+
+impl std::fmt::Display for Corruption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Structure(e) => write!(f, "{e}"),
+            Self::SealedAtMismatch { sidecar, footer } => write!(
+                f,
+                "footer sealed_at {footer} differs from the sidecar's {sidecar}"
+            ),
+        }
+    }
 }
 
 /// Recompute a segment's chain and compare it to its sidecar.
@@ -96,6 +138,30 @@ pub fn verify_segment(path: &Path) -> Result<Verdict, AttestError> {
         return Ok(Verdict::MissingSidecar);
     }
     let sidecar = Sidecar::decode(&std::fs::read(&sp)?)?;
+
+    // Structure first, as `chain_segment` does: the reader below stops cleanly
+    // at EOF and never reads the footer, so without this a file with bytes
+    // appended, its footer edited or its sentinel and footer stripped would
+    // still chain to the sidecar's head and report `Verified`. An I/O failure
+    // stays an `Err` ("could not check"); everything else the check rejects is
+    // a fact about the file.
+    let verification = match weir_wab::verify_sealed_segment(path) {
+        Ok(v) => v,
+        Err(weir_wab::SegmentVerifyError::Io(e)) => return Err(AttestError::Io(e)),
+        Err(e) => {
+            return Ok(Verdict::Corrupt {
+                reason: Corruption::Structure(e),
+            });
+        }
+    };
+    if verification.footer.sealed_at != sidecar.sealed_at {
+        return Ok(Verdict::Corrupt {
+            reason: Corruption::SealedAtMismatch {
+                sidecar: sidecar.sealed_at,
+                footer: verification.footer.sealed_at,
+            },
+        });
+    }
 
     let reader = weir_wab::SegmentReader::open(path)?;
     let header = reader.header().clone();
@@ -299,6 +365,69 @@ mod tests {
             ),
             other => panic!("expected divergence, got {other:?}"),
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Seal a three-record segment and write its sidecar, so a test can damage
+    /// the file's structure afterwards and see what `verify_segment` says.
+    fn sealed_with_sidecar(dir: &std::path::Path) -> std::path::PathBuf {
+        let seg = write_segment(
+            &dir.join("shard_00").join("seg_a.wab.sealed"),
+            &[b"one" as &[u8], b"two", b"three"],
+        );
+        let side = chain_segment(&seg, ChainHead::ORIGIN).unwrap();
+        std::fs::write(sidecar_path(&seg), side.encode()).unwrap();
+        assert!(matches!(verify_segment(&seg).unwrap(), Verdict::Verified));
+        seg
+    }
+
+    fn assert_corrupt(seg: &std::path::Path, what: &str) {
+        match verify_segment(seg).unwrap() {
+            Verdict::Corrupt { .. } => {}
+            other => panic!("{what}: expected Corrupt, got {other:?}"),
+        }
+    }
+
+    /// Audit #12: the records still chain, but bytes appended after the footer
+    /// make the file something `seal` never saw. That is a structural fault,
+    /// reported as `Corrupt`, not `Verified`.
+    #[test]
+    fn bytes_after_the_footer_are_corrupt_not_verified() {
+        use std::io::Write as _;
+        let dir = scratch("corrupt_trailing");
+        let seg = sealed_with_sidecar(&dir);
+        let mut f = std::fs::OpenOptions::new().append(true).open(&seg).unwrap();
+        f.write_all(b"appended").unwrap();
+        drop(f);
+        assert_corrupt(&seg, "trailing bytes");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Audit #12: `sealed_at` sits after the sentinel, outside `file_crc32`, so
+    /// only the sidecar's copy can catch a changed seal time.
+    #[test]
+    fn a_changed_sealed_at_is_corrupt_not_verified() {
+        let dir = scratch("corrupt_sealed_at");
+        let seg = sealed_with_sidecar(&dir);
+        let mut bytes = std::fs::read(&seg).unwrap();
+        let footer = bytes.len() - weir_wab::format::SEGMENT_FOOTER_LEN;
+        bytes[footer + 20..footer + 28].copy_from_slice(&999i64.to_le_bytes());
+        std::fs::write(&seg, &bytes).unwrap();
+        assert_corrupt(&seg, "changed sealed_at");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Audit #12: the reader ends cleanly at EOF with no sentinel, so a file
+    /// stripped of its sentinel and footer used to verify. It is not a sealed
+    /// segment any more.
+    #[test]
+    fn a_stripped_footer_is_corrupt_not_verified() {
+        let dir = scratch("corrupt_no_footer");
+        let seg = sealed_with_sidecar(&dir);
+        let bytes = std::fs::read(&seg).unwrap();
+        let cut = bytes.len() - weir_wab::format::SEGMENT_FOOTER_LEN - SENTINEL.len();
+        std::fs::write(&seg, &bytes[..cut]).unwrap();
+        assert_corrupt(&seg, "stripped footer");
         std::fs::remove_dir_all(&dir).ok();
     }
 

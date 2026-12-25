@@ -1,7 +1,7 @@
 //! Log-hygiene helpers.
 //!
-//! `weir-server` has equivalents — `sink/mod.rs::sanitize_log_excerpt` (`:135`)
-//! and `::redact_url_password` (`:50`) — but both are `pub(crate)` and
+//! `weir-server` has equivalents — `sink/text.rs::sanitize_log_excerpt` and
+//! `sink/mod.rs::redact_url_password` — but both are `pub(crate)` and
 //! deliberately so: the daemon does not publish a log-hygiene API. This crate
 //! therefore carries its own copies.
 //!
@@ -44,15 +44,25 @@ impl From<&str> for SecretString {
     }
 }
 
-/// Replaces control characters with `.` for safe logging.
+/// Replaces control characters, and Unicode bidi and zero-width formatting
+/// characters, with `.` for safe logging.
 ///
 /// Sink response bodies are interpolated into log lines and dead-letter
 /// reasons. Without this, a hostile or compromised endpoint could embed
-/// newlines — forging entire log records — or terminal escape sequences, and
-/// have the daemon emit them verbatim. Mirrors weir-server's S29 defence.
+/// newlines — forging entire log records — terminal escape sequences, or a
+/// right-to-left override that makes a line display differently from what it
+/// contains, and have the daemon emit them verbatim. Mirrors weir-server's S29
+/// defence (`sink/text.rs::is_log_unsafe`, the same character set; a test on
+/// each side pins it).
 pub(crate) fn sanitize_log_excerpt(s: &str) -> String {
+    let unsafe_char = |c: char| {
+        c.is_control()
+            || matches!(c,
+                '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    };
     s.chars()
-        .map(|c| if c.is_control() { '.' } else { c })
+        .map(|c| if unsafe_char(c) { '.' } else { c })
         .collect()
 }
 
@@ -113,6 +123,26 @@ mod tests {
         assert!(!out.contains('\n'));
         assert!(!out.contains('\x1b'));
         assert_eq!(out, "ok.FAKE LOG LINE.[31m");
+    }
+
+    /// The same set weir-server's `sink::text::is_log_unsafe` replaces: a
+    /// right-to-left override or a zero-width space displays differently from
+    /// what the line contains. Keep the two copies in step.
+    #[test]
+    fn bidi_and_zero_width_formatting_are_stripped_from_log_excerpts() {
+        assert_eq!(sanitize_log_excerpt("evil\u{202E}gnp.exe"), "evil.gnp.exe");
+        assert_eq!(
+            sanitize_log_excerpt("a\u{200B}b\u{2066}c\u{FEFF}d"),
+            "a.b.c.d"
+        );
+        assert_eq!(
+            sanitize_log_excerpt("\u{200E}\u{200F}\u{202A}\u{2069}"),
+            "...."
+        );
+        assert_eq!(
+            sanitize_log_excerpt("\u{2010}\u{2070}\u{202F}é"),
+            "\u{2010}\u{2070}\u{202F}é"
+        );
     }
 
     #[test]

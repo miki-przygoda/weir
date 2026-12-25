@@ -281,22 +281,26 @@ Operator hardening that **must be applied externally**:
 - **No image-level scanning in CI.** Recommended: add a Trivy or Grype
   scan step to the `docker.yml` workflow to catch CVEs in the base image
   on every rebuild.
-- **No file-based secret indirection (`*_FILE`).** Weir's sink credentials
-  — the bearer token (`WEIR_SINK_BEARER_TOKEN`, read from env at startup in
-  `crates/weir-server/src/sink/select.rs`) and the sink URL, which may carry a
-  password (`WEIR_SINK_URL`) — are **env-only**. There is currently no
-  `WEIR_SINK_BEARER_TOKEN_FILE` (or equivalent) that would read the secret
-  from a mounted file; see the gap note below. Operators who want to keep
-  secrets off the process environment cannot do so with weir today.
+- **No file-based secret indirection (`*_FILE`).** Only the bearer token
+  (`WEIR_SINK_BEARER_TOKEN`, read from env at startup in
+  `crates/weir-server/src/sink/select.rs`) is **env-only**. The sink URL,
+  which may carry a password, is not: weir also reads it from the TOML file
+  (`sink_url`) and from `--sink-url`, where a password lands on disk with no
+  redaction or in the command line `ps` shows. A credential-bearing URL
+  *should* go in `WEIR_SINK_URL`, but nothing enforces that. There is
+  currently no `WEIR_SINK_BEARER_TOKEN_FILE` (or equivalent) that would read
+  a secret from a mounted file; see the gap note below. Operators who want to
+  keep secrets off the process environment cannot do so with weir today.
 
 ## A note on secret handling and env inspectability
 
 Weir does the env-side hygiene well, but does not — and cannot — hide the
 environment itself. Be honest about what is and isn't protected.
 
-**What weir protects.** The bearer token and sink URL are passed via env
-(`WEIR_SINK_BEARER_TOKEN`, `WEIR_SINK_URL`), and weir keeps them out of the
-two places it controls:
+**What weir protects.** The bearer token is passed via env
+(`WEIR_SINK_BEARER_TOKEN`), and so should a credential-bearing sink URL be
+(`WEIR_SINK_URL`; see the next point for why that is a recommendation, not a
+guarantee). Weir keeps them out of the two places it controls:
 
 - **Out of logs.** The token is logged only as a presence boolean
   (`bearer = true|false`), never its value; its `Debug` impl renders
@@ -310,7 +314,10 @@ two places it controls:
 - **Out of argv.** The bearer token is env-only by design — it is never
   sourced from a `--sink-*` flag or the TOML config file (so it does not
   appear in the process command line or on disk). This is documented in
-  `weir-server --help` (see `crates/weir-server/src/config/cli.rs`).
+  `weir-server --help` (see `crates/weir-server/src/config/cli.rs`). The sink
+  URL is **not** env-only: `--sink-url` puts it, password and all, in argv,
+  and `sink_url` in the TOML puts it on disk. Set a URL that carries
+  credentials through `WEIR_SINK_URL` only.
 
 **What weir does NOT protect — the environment is inspectable.** Keeping a
 secret in an env var does *not* hide it. The value of `WEIR_SINK_BEARER_TOKEN`

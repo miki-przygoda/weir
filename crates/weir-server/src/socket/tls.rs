@@ -165,47 +165,23 @@ impl ReloadableServerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
-    fn gen_ca_and_leaf() -> (String, String, String) {
-        let mut ca_params = rcgen::CertificateParams::new(vec![]).unwrap();
-        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-        let ca_key = rcgen::KeyPair::generate().unwrap();
-        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
-
-        let leaf_params = rcgen::CertificateParams::new(vec!["weir-test".to_string()]).unwrap();
-        let leaf_key = rcgen::KeyPair::generate().unwrap();
-        let leaf = leaf_params.signed_by(&leaf_key, &ca_cert, &ca_key).unwrap();
-
-        (ca_cert.pem(), leaf.pem(), leaf_key.serialize_pem())
-    }
-
-    fn write_tmp(contents: &str, suffix: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir();
-        let name = format!(
-            "weir-tls-test-{:x}-{suffix}",
-            crc32fast::hash(contents.as_bytes())
-        );
-        let path = dir.join(name);
-        let mut f = std::fs::File::create(&path).unwrap();
-        f.write_all(contents.as_bytes()).unwrap();
-        path
-    }
+    // Audit #46: the material comes from weir-testkit and goes into a
+    // private per-test directory that is removed on drop, not into fixed,
+    // predictable names in the shared temp dir.
+    use weir_testkit::tls::{TempPemDir, ca_and_leaf};
 
     #[test]
     fn builds_with_valid_cert_key_ca() {
-        let (ca, cert, key) = gen_ca_and_leaf();
-        let ca_p = write_tmp(&ca, "ca.pem");
-        let cert_p = write_tmp(&cert, "cert.pem");
-        let key_p = write_tmp(&key, "key.pem");
+        let dir = TempPemDir::new("socket_tls_valid");
+        let (cert_p, key_p, ca_p) = ca_and_leaf().write_to(&dir);
         assert!(build_server_config(&cert_p, &key_p, &ca_p).is_ok());
     }
 
     #[test]
     fn rejects_missing_ca_file() {
-        let (_ca, cert, key) = gen_ca_and_leaf();
-        let cert_p = write_tmp(&cert, "cert2.pem");
-        let key_p = write_tmp(&key, "key2.pem");
+        let dir = TempPemDir::new("socket_tls_missing_ca");
+        let (cert_p, key_p, _ca_p) = ca_and_leaf().write_to(&dir);
         let missing = std::path::Path::new("/nonexistent/ca.pem");
         assert!(matches!(
             build_server_config(&cert_p, &key_p, missing),
@@ -215,11 +191,9 @@ mod tests {
 
     #[test]
     fn rejects_key_cert_mismatch() {
-        let (ca, cert, _key) = gen_ca_and_leaf();
-        let (_ca2, _cert2, key2) = gen_ca_and_leaf();
-        let ca_p = write_tmp(&ca, "ca3.pem");
-        let cert_p = write_tmp(&cert, "cert3.pem");
-        let key_p = write_tmp(&key2, "key3.pem");
+        let dir = TempPemDir::new("socket_tls_mismatch");
+        let (cert_p, _key_p, ca_p) = ca_and_leaf().write_to(&dir);
+        let key_p = dir.write("key.pem", &ca_and_leaf().key_pem);
         // rustls 0.23: with_single_cert calls CertifiedKey::from_der which
         // validates SubjectPublicKeyInfo matches.  A mismatched key/cert pair
         // is caught at build time and surfaces as TlsConfigError::Rustls.
@@ -231,10 +205,9 @@ mod tests {
 
     #[test]
     fn rejects_empty_ca() {
-        let (_ca, cert, key) = gen_ca_and_leaf();
-        let cert_p = write_tmp(&cert, "cert4.pem");
-        let key_p = write_tmp(&key, "key4.pem");
-        let empty_ca = write_tmp("# no certs here\n", "ca4.pem");
+        let dir = TempPemDir::new("socket_tls_empty_ca");
+        let (cert_p, key_p, _ca_p) = ca_and_leaf().write_to(&dir);
+        let empty_ca = dir.write("ca.pem", "# no certs here\n");
         assert!(matches!(
             build_server_config(&cert_p, &key_p, &empty_ca),
             Err(TlsConfigError::NoCertsFound(_))
@@ -243,10 +216,8 @@ mod tests {
 
     #[test]
     fn reload_swaps_config() {
-        let (ca, cert, key) = gen_ca_and_leaf();
-        let ca_p = write_tmp(&ca, "ca5.pem");
-        let cert_p = write_tmp(&cert, "cert5.pem");
-        let key_p = write_tmp(&key, "key5.pem");
+        let dir = TempPemDir::new("socket_tls_reload");
+        let (cert_p, key_p, ca_p) = ca_and_leaf().write_to(&dir);
         let r = ReloadableServerConfig::load(cert_p, key_p, ca_p).unwrap();
         let before = r.current();
         assert!(r.reload().is_ok());
@@ -256,10 +227,8 @@ mod tests {
 
     #[test]
     fn reload_failure_keeps_serving() {
-        let (ca, cert, key) = gen_ca_and_leaf();
-        let ca_p = write_tmp(&ca, "rf_ca.pem");
-        let cert_p = write_tmp(&cert, "rf_cert.pem");
-        let key_p = write_tmp(&key, "rf_key.pem");
+        let dir = TempPemDir::new("socket_tls_reload_fail");
+        let (cert_p, key_p, ca_p) = ca_and_leaf().write_to(&dir);
         let r = ReloadableServerConfig::load(cert_p.clone(), key_p, ca_p).unwrap();
         let before = r.current();
         std::fs::write(&cert_p, b"not a cert").unwrap();
